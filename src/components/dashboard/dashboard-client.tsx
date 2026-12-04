@@ -1,0 +1,424 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  ArrowUp,
+  ChevronDown,
+  Clock,
+  FolderKanban,
+  Home,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+  Wand2,
+  ClipboardList,
+  Database,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { Project, ProjectMode } from "@/server/db/schema";
+import { createProject, deleteProject } from "@/server/actions/projects";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+
+interface DashboardClientProps {
+  initialProjects: Project[];
+  dbConfigured: boolean;
+}
+
+const EXAMPLE_PROMPTS = [
+  {
+    title: "极简待办清单",
+    tag: "效率工具",
+    prompt:
+      "做一个极简风格的待办事项应用，支持添加、完成、筛选、删除任务，支持优先级标签，数据保存在 localStorage。",
+  },
+  {
+    title: "专注番茄钟",
+    tag: "时间管理",
+    prompt:
+      "做一个深色质感番茄钟应用，支持 25 分钟专注与 5 分钟休息倒计时、圆形进度环、自定义时长、完成统计与本地记录。",
+  },
+  {
+    title: "个人作品集",
+    tag: "展示网站",
+    prompt:
+      "做一个现代极简的独立开发者个人作品集页面，包含个人简介、精选项目卡片、技术栈标签和联系区块，支持暗色/亮色切换。",
+  },
+  {
+    title: "轻量记账本",
+    tag: "生活记录",
+    prompt:
+      "做一个轻量日常记账本应用，支持快速记录收入与支出、分类图标、本月收支汇总与分类占比条形图，数据保存在本地。",
+  },
+];
+
+const CARD_GRADIENTS = [
+  "from-indigo-500/25 via-violet-500/15 to-transparent",
+  "from-emerald-500/25 via-teal-500/15 to-transparent",
+  "from-amber-500/25 via-orange-500/15 to-transparent",
+  "from-sky-500/25 via-cyan-500/15 to-transparent",
+  "from-rose-500/25 via-pink-500/15 to-transparent",
+];
+
+function getGradientForId(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return CARD_GRADIENTS[hash % CARD_GRADIENTS.length];
+}
+
+function formatRelativeTime(dateInput: Date | string): string {
+  const date = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  const diffMs = Date.now() - date.getTime();
+  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMin < 1) return "刚刚";
+  if (diffMin < 60) return `${diffMin} 分钟前`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} 小时前`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay < 30) return `${diffDay} 天前`;
+  return date.toLocaleDateString("zh-CN");
+}
+
+export function DashboardClient({
+  initialProjects,
+  dbConfigured,
+}: DashboardClientProps) {
+  const router = useRouter();
+  const [prompt, setPrompt] = useState("");
+  const [mode, setMode] = useState<ProjectMode>("build");
+  const [projectList, setProjectList] = useState<Project[]>(initialProjects);
+  const [isCreating, startCreate] = useTransition();
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const handleSubmit = () => {
+    const trimmed = prompt.trim();
+    if (!trimmed || isCreating) return;
+
+    startCreate(async () => {
+      const res = await createProject(trimmed, mode);
+      if ("error" in res) {
+        toast.error(res.error);
+        return;
+      }
+      router.push(`/project/${res.id}?q=${encodeURIComponent(trimmed)}`);
+    });
+  };
+
+  const handleDelete = async (e: React.MouseEvent, id: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (deletingId) return;
+
+    setDeletingId(id);
+    const res = await deleteProject(id);
+    setDeletingId(null);
+
+    if ("error" in res) {
+      toast.error(res.error);
+      return;
+    }
+    setProjectList((prev) => prev.filter((p) => p.id !== id));
+    toast.success("已删除项目");
+  };
+
+  return (
+    <div className="flex min-h-screen bg-background text-foreground">
+      {/* 左侧窄侧边栏 */}
+      <aside className="hidden md:flex w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
+        <div className="flex h-14 items-center gap-2.5 px-4 border-b border-sidebar-border">
+          <div className="flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
+            <Sparkles className="size-4" />
+          </div>
+          <span className="font-semibold tracking-tight text-sm">Atoms Demo</span>
+          <Badge variant="secondary" className="ml-auto text-[10px] px-1.5 py-0">
+            Beta
+          </Badge>
+        </div>
+
+        <nav className="p-2.5 space-y-1">
+          <Link
+            href="/"
+            className="flex items-center gap-2.5 rounded-lg bg-sidebar-accent px-3 py-2 text-sm font-medium text-sidebar-accent-foreground"
+          >
+            <Home className="size-4" />
+            首页
+          </Link>
+          <a
+            href="#my-projects"
+            className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground transition-colors"
+          >
+            <FolderKanban className="size-4" />
+            项目
+            <span className="ml-auto text-xs text-muted-foreground">
+              {projectList.length}
+            </span>
+          </a>
+        </nav>
+
+        <div className="mt-4 px-4 text-xs font-medium text-muted-foreground">
+          最近项目
+        </div>
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
+          {projectList.length === 0 ? (
+            <p className="px-2 py-3 text-xs text-muted-foreground/70">
+              还没有项目，输入想法开始创建吧。
+            </p>
+          ) : (
+            projectList.slice(0, 10).map((project) => (
+              <Link
+                key={project.id}
+                href={`/project/${project.id}`}
+                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors truncate"
+              >
+                <span className="size-1.5 shrink-0 rounded-full bg-indigo-400/70" />
+                <span className="truncate">{project.title}</span>
+              </Link>
+            ))
+          )}
+        </div>
+
+        <div className="border-t border-sidebar-border p-3 text-[11px] text-muted-foreground">
+          匿名访客模式 · 无需注册
+        </div>
+      </aside>
+
+      {/* 右侧主内容区 */}
+      <main className="flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-4xl px-5 py-14 md:py-20">
+          {!dbConfigured && (
+            <div className="mb-8 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+              <Database className="size-4 shrink-0 mt-0.5 text-amber-400" />
+              <div className="space-y-0.5">
+                <p className="font-medium">数据库尚未连接</p>
+                <p className="text-amber-200/80">
+                  请在项目根目录创建 <code className="rounded bg-black/30 px-1 py-0.5">.env.local</code> 并填写{" "}
+                  <code className="rounded bg-black/30 px-1 py-0.5">DATABASE_URL</code>，然后运行{" "}
+                  <code className="rounded bg-black/30 px-1 py-0.5">pnpm db:push</code> 以启用项目持久化。
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Hero */}
+          <section className="text-center space-y-3 mb-8">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card/70 px-3 py-1 text-xs text-muted-foreground">
+              <Sparkles className="size-3.5 text-indigo-400" />
+              AI 智能体驱动 · 实时可视化预览
+            </div>
+            <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">
+              你想创造什么？
+            </h1>
+            <p className="text-sm text-muted-foreground max-w-lg mx-auto">
+              用一句话描述你的想法，由 Alex（工程师）与 Emma（产品经理）为你规划、编写并实时渲染可运行的应用。
+            </p>
+          </section>
+
+          {/* 大圆角主输入框 */}
+          <section className="rounded-2xl border border-border bg-card/90 shadow-2xl shadow-black/30 focus-within:border-indigo-500/50 transition-colors">
+            <textarea
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSubmit();
+                }
+              }}
+              placeholder={
+                mode === "build"
+                  ? "请 Alex 为你构建一个应用，例如：做一个支持本地存储的极简待办事项应用…"
+                  : "让 Emma 先拆解产品计划，你确认后再交由 Alex 构建…"
+              }
+              rows={4}
+              disabled={isCreating}
+              className="w-full resize-none bg-transparent px-5 pt-4 pb-2 text-sm text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+            />
+
+            <div className="flex items-center justify-between px-3.5 pb-3 pt-1">
+              {/* 左下角 + 占位 */}
+              <div className="flex items-center gap-1.5">
+                <Tooltip>
+                  <TooltipTrigger
+                    className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                    aria-label="更多选项"
+                  >
+                    <Plus className="size-4" />
+                  </TooltipTrigger>
+                  <TooltipContent>附件与连接器（即将支持）</TooltipContent>
+                </Tooltip>
+              </div>
+
+              {/* 右下角模式切换 + 发送按钮 */}
+              <div className="flex items-center gap-2">
+                <DropdownMenu>
+                  <DropdownMenuTrigger className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background/70 px-2.5 text-xs font-medium text-foreground hover:bg-muted transition-colors outline-none">
+                    {mode === "build" ? (
+                      <>
+                        <Wand2 className="size-3.5 text-indigo-400" />
+                        构建
+                      </>
+                    ) : (
+                      <>
+                        <ClipboardList className="size-3.5 text-violet-400" />
+                        计划
+                      </>
+                    )}
+                    <ChevronDown className="size-3.5 text-muted-foreground" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-60">
+                    <DropdownMenuItem
+                      onClick={() => setMode("build")}
+                      className="flex flex-col items-start gap-0.5 py-2"
+                    >
+                      <div className="flex items-center gap-1.5 font-medium text-xs">
+                        <Wand2 className="size-3.5 text-indigo-400" />
+                        构建模式
+                      </div>
+                      <span className="text-[11px] text-muted-foreground">
+                        Alex 直接动手编写代码，适合明确需求
+                      </span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setMode("plan")}
+                      className="flex flex-col items-start gap-0.5 py-2"
+                    >
+                      <div className="flex items-center gap-1.5 font-medium text-xs">
+                        <ClipboardList className="size-3.5 text-violet-400" />
+                        计划模式
+                        <Badge className="ml-1 h-4 px-1 text-[10px] bg-violet-500/20 text-violet-300 border-0">
+                          新
+                        </Badge>
+                      </div>
+                      <span className="text-[11px] text-muted-foreground">
+                        Emma 先规划并列出功能，确认后构建
+                      </span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+
+                <Button
+                  size="icon"
+                  onClick={handleSubmit}
+                  disabled={!prompt.trim() || isCreating}
+                  className="size-8 rounded-lg bg-foreground text-background hover:bg-foreground/90"
+                  aria-label="发送"
+                >
+                  {isCreating ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <ArrowUp className="size-4" />
+                  )}
+                </Button>
+              </div>
+            </div>
+          </section>
+
+          {/* 4 个示例提示词卡片 */}
+          <section className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {EXAMPLE_PROMPTS.map((item) => (
+              <button
+                key={item.title}
+                type="button"
+                onClick={() => setPrompt(item.prompt)}
+                className="group text-left rounded-xl border border-border/80 bg-card/40 p-3.5 hover:border-indigo-500/40 hover:bg-card/90 transition-all"
+              >
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs font-medium text-foreground group-hover:text-indigo-300 transition-colors">
+                    {item.title}
+                  </span>
+                  <span className="text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                    {item.tag}
+                  </span>
+                </div>
+                <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed">
+                  {item.prompt}
+                </p>
+              </button>
+            ))}
+          </section>
+
+          {/* 我的项目 */}
+          <section id="my-projects" className="mt-14">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-sm font-semibold tracking-tight">我的项目</h2>
+              <span className="text-xs text-muted-foreground">
+                共 {projectList.length} 个
+              </span>
+            </div>
+
+            {projectList.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border bg-card/20 py-12 text-center">
+                <FolderKanban className="size-8 mx-auto text-muted-foreground/50 mb-2.5" />
+                <p className="text-sm text-muted-foreground">还没有项目</p>
+                <p className="text-xs text-muted-foreground/70 mt-1">
+                  点击上方示例卡片，或在输入框里描述你的第一个应用。
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {projectList.map((project) => (
+                  <Link
+                    key={project.id}
+                    href={`/project/${project.id}`}
+                    className="group relative flex flex-col overflow-hidden rounded-xl border border-border bg-card/60 hover:border-indigo-500/40 hover:bg-card transition-all"
+                  >
+                    <div
+                      className={`h-24 w-full bg-gradient-to-br ${getGradientForId(
+                        project.id
+                      )} border-b border-border/60 p-3 flex items-start justify-between`}
+                    >
+                      <Badge
+                        variant="secondary"
+                        className="text-[10px] bg-background/70 backdrop-blur"
+                      >
+                        {project.mode === "plan" ? "计划模式" : "构建模式"}
+                      </Badge>
+                      <button
+                        type="button"
+                        onClick={(e) => handleDelete(e, project.id)}
+                        disabled={deletingId === project.id}
+                        aria-label="删除项目"
+                        className="opacity-0 group-hover:opacity-100 rounded-md p-1.5 text-muted-foreground hover:bg-destructive/20 hover:text-destructive transition-all"
+                      >
+                        {deletingId === project.id ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="size-3.5" />
+                        )}
+                      </button>
+                    </div>
+                    <div className="p-3.5 space-y-1.5">
+                      <h3 className="text-sm font-medium truncate group-hover:text-indigo-300 transition-colors">
+                        {project.title}
+                      </h3>
+                      <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                        <Clock className="size-3" />
+                        <span>更新于 {formatRelativeTime(project.updatedAt)}</span>
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}
