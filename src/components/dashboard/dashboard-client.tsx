@@ -4,11 +4,11 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  ArrowRight,
   ArrowUp,
   ChevronDown,
   Clock,
   FolderKanban,
-  Home,
   Loader2,
   Plus,
   Sparkles,
@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 import type { Project, ProjectMode } from "@/server/db/schema";
 import { createProject, deleteProject } from "@/server/actions/projects";
+import { Sidebar } from "@/components/dashboard/sidebar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -139,64 +140,7 @@ export function DashboardClient({
 
   return (
     <div className="flex min-h-screen bg-background text-foreground">
-      {/* 左侧窄侧边栏 */}
-      <aside className="hidden md:flex w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
-        <div className="flex h-14 items-center gap-2.5 px-4 border-b border-sidebar-border">
-          <div className="flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
-            <Sparkles className="size-4" />
-          </div>
-          <span className="font-semibold tracking-tight text-sm">Atoms Demo</span>
-          <Badge variant="secondary" className="ml-auto text-[10px] px-1.5 py-0">
-            Beta
-          </Badge>
-        </div>
-
-        <nav className="p-2.5 space-y-1">
-          <Link
-            href="/"
-            className="flex items-center gap-2.5 rounded-lg bg-sidebar-accent px-3 py-2 text-sm font-medium text-sidebar-accent-foreground"
-          >
-            <Home className="size-4" />
-            首页
-          </Link>
-          <a
-            href="#my-projects"
-            className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground transition-colors"
-          >
-            <FolderKanban className="size-4" />
-            项目
-            <span className="ml-auto text-xs text-muted-foreground">
-              {projectList.length}
-            </span>
-          </a>
-        </nav>
-
-        <div className="mt-4 px-4 text-xs font-medium text-muted-foreground">
-          最近项目
-        </div>
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
-          {projectList.length === 0 ? (
-            <p className="px-2 py-3 text-xs text-muted-foreground/70">
-              还没有项目，输入想法开始创建吧。
-            </p>
-          ) : (
-            projectList.slice(0, 10).map((project) => (
-              <Link
-                key={project.id}
-                href={`/project/${project.id}`}
-                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors truncate"
-              >
-                <span className="size-1.5 shrink-0 rounded-full bg-indigo-400/70" />
-                <span className="truncate">{project.title}</span>
-              </Link>
-            ))
-          )}
-        </div>
-
-        <div className="border-t border-sidebar-border p-3 text-[11px] text-muted-foreground">
-          匿名访客模式 · 无需注册
-        </div>
-      </aside>
+      <Sidebar activeNav="home" projects={projectList} />
 
       {/* 右侧主内容区 */}
       <main className="flex-1 overflow-y-auto">
@@ -356,10 +300,19 @@ export function DashboardClient({
           {/* 我的项目 */}
           <section id="my-projects" className="mt-14">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-sm font-semibold tracking-tight">我的项目</h2>
-              <span className="text-xs text-muted-foreground">
-                共 {projectList.length} 个
-              </span>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold tracking-tight">我的项目</h2>
+                <span className="text-xs text-muted-foreground">
+                  共 {projectList.length} 个
+                </span>
+              </div>
+              <Link
+                href="/projects"
+                className="inline-flex items-center gap-1 text-xs text-indigo-300 hover:text-indigo-200 transition-colors"
+              >
+                查看全部
+                <ArrowRight className="size-3.5" />
+              </Link>
             </div>
 
             {projectList.length === 0 ? (
