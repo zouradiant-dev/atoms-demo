@@ -2,8 +2,12 @@
 
 > 一个受 [atoms.dev](https://atoms.dev/) 启发的 AI Native 全栈原型：用自然语言描述想法，由多智能体团队（**Emma 产品经理** / **Alex 工程师** / **Bob 架构与 QA**）流式规划、编写、审查多文件 React 应用，并在浏览器中实时预览、多轮迭代、版本回滚与一键公开分享。
 
-- **在线体验链接**：*（部署到 Vercel 后替换此处链接）*
+- **在线体验链接**：https://atoms-demo-beta.vercel.app （无需注册，打开即用）
 - **GitHub 仓库**：https://github.com/zouradiant-dev/atoms-demo
+- **已发布的精选生成案例（免登录直接体验）**：
+  - 暖米纸张待办清单：https://atoms-demo-beta.vercel.app/p/58uems4s
+  - 深色质感番茄钟：https://atoms-demo-beta.vercel.app/p/uxxw2vq8
+  - 轻量日常记账本：https://atoms-demo-beta.vercel.app/p/kuc9rw3c
 
 ---
 
