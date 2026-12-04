@@ -108,19 +108,32 @@ export function WorkspaceClient({
     }
   }, [error]);
 
-  // 自动发送从首页带过来的 ?q= 初始需求（用 history.replaceState 静默清 URL，避免触发 Next.js 路由重载中断请求）
+  // 自动发送从首页带过来的 ?q= 初始需求：
+  // 使用短定时器 + cleanup 取消，避免 React StrictMode 首次 mount/unmount 立即中断请求导致丢失
   const autoSentRef = useRef(false);
   useEffect(() => {
-    if (
-      initialPrompt &&
-      !autoSentRef.current &&
-      initialMessages.length === 0
-    ) {
+    if (!initialPrompt || autoSentRef.current || initialMessages.length > 0) {
+      return;
+    }
+
+    const storageKey = `atoms_autosent_${project.id}`;
+    if (typeof window !== "undefined" && sessionStorage.getItem(storageKey)) {
+      window.history.replaceState(null, "", `/project/${project.id}`);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (autoSentRef.current) return;
       autoSentRef.current = true;
+      sessionStorage.setItem(storageKey, "1");
       window.history.replaceState(null, "", `/project/${project.id}`);
       resetModifiedPaths();
       sendMessage({ text: initialPrompt });
-    }
+    }, 50);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [
     initialPrompt,
     initialMessages.length,
