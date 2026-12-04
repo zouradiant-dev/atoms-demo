@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import {
   convertToModelMessages,
+  hasToolCall,
   stepCountIs,
   streamText,
   tool,
@@ -13,13 +15,49 @@ import { getDb, isDatabaseConfigured } from "@/server/db";
 import { messages as messagesTable, projects, versions } from "@/server/db/schema";
 import { getVisitorId } from "@/server/auth/visitor";
 import { STARTER_FILES, type ProjectFiles } from "@/lib/starter-files";
-import { buildEngineerSystemPrompt } from "@/server/agents/prompts";
+import {
+  PLANNER_SYSTEM_PROMPT,
+  buildEngineerSystemPrompt,
+  type ProductPlan,
+} from "@/server/agents/prompts";
 
 export const maxDuration = 300;
 
 function normalizePath(path: string): string {
   const trimmed = path.trim();
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+
+function getLastUserText(messages: UIMessage[]): string {
+  const lastUser = [...messages].reverse().find((m) => m.role === "user");
+  if (!lastUser) return "";
+  return lastUser.parts
+    .filter((p): p is { type: "text"; text: string } => p.type === "text")
+    .map((p) => p.text)
+    .join("\n")
+    .trim();
+}
+
+function extractLatestPlan(messages: UIMessage[]): ProductPlan | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg.role !== "assistant") continue;
+    for (const part of msg.parts) {
+      if (!part || typeof part !== "object") continue;
+      const p = part as Record<string, unknown>;
+      const type = typeof p.type === "string" ? p.type : "";
+      const isPlanTool =
+        type === "tool-submit_plan" ||
+        (type === "dynamic-tool" && p.toolName === "submit_plan");
+      if (isPlanTool) {
+        const data = (p.output ?? p.input) as ProductPlan | undefined;
+        if (data && typeof data.appName === "string") {
+          return data;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 export async function POST(request: Request) {
@@ -59,7 +97,114 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 });
   }
 
-  // 加载当前版本文件
+  // 判断当前走 Emma（计划模式）还是 Alex（构建模式）
+  const lastUserText = getLastUserText(incomingMessages);
+  const isConfirmingPlan = lastUserText.startsWith("确认计划");
+  const usePlanner = body.mode === "plan" && !isConfirmingPlan;
+
+  const provider = createOpenAICompatible({
+    name: "atoms-llm",
+    baseURL: process.env.LLM_BASE_URL,
+    apiKey: process.env.LLM_API_KEY,
+  });
+
+  const modelMessages = await convertToModelMessages(incomingMessages);
+
+  // ========== 分支 A：Emma 产品经理（计划模式）==========
+  if (usePlanner) {
+    let plannedAppName: string | null = null;
+
+    const result = streamText({
+      model: provider.chatModel(process.env.LLM_MODEL),
+      system: PLANNER_SYSTEM_PROMPT,
+      messages: modelMessages,
+      maxOutputTokens: 4096,
+      stopWhen: [hasToolCall("submit_plan"), stepCountIs(4)],
+      tools: {
+        submit_plan: tool({
+          description: "提交结构化产品计划供用户确认",
+          inputSchema: z.object({
+            appName: z.string().describe("简短有辨识度的中文应用名，不超过 12 字"),
+            summary: z.string().describe("一句话概括应用定位和本地存储方式"),
+            features: z
+              .array(
+                z.object({
+                  name: z.string().describe("功能名称"),
+                  description: z.string().describe("简短描述，不超过 25 字"),
+                  priority: z.enum(["P0", "P1"]),
+                })
+              )
+              .min(3)
+              .max(8),
+            pages: z.array(z.string()).min(1).max(6).describe("页面或主要视图区块"),
+            designStyle: z.string().describe("一句话视觉风格描述"),
+            files: z
+              .array(
+                z.object({
+                  path: z.string().describe("以 / 开头的文件路径"),
+                  purpose: z.string().describe("文件职责"),
+                })
+              )
+              .min(1)
+              .max(8),
+          }),
+          execute: async (plan) => {
+            plannedAppName = plan.appName;
+            return plan;
+          },
+        }),
+      },
+    });
+
+    return result.toUIMessageStreamResponse({
+      originalMessages: incomingMessages,
+      messageMetadata: () => ({ agent: "emma" }),
+      onFinish: async ({ messages: finalMessages }) => {
+        try {
+          const now = new Date();
+          for (const msg of finalMessages) {
+            const existingMeta =
+              (msg.metadata as Record<string, unknown> | undefined) ?? {};
+            const metadata =
+              msg.role === "assistant"
+                ? { ...existingMeta, agent: existingMeta.agent ?? "emma" }
+                : existingMeta;
+
+            await db
+              .insert(messagesTable)
+              .values({
+                id: msg.id,
+                projectId,
+                role: msg.role,
+                parts: msg.parts as unknown[],
+                metadata,
+                createdAt: now,
+              })
+              .onConflictDoUpdate({
+                target: messagesTable.id,
+                set: {
+                  parts: msg.parts as unknown[],
+                  metadata,
+                },
+                setWhere: eq(messagesTable.projectId, projectId),
+              });
+          }
+
+          await db
+            .update(projects)
+            .set({
+              updatedAt: now,
+              ...(plannedAppName ? { title: plannedAppName.slice(0, 60) } : {}),
+            })
+            .where(and(eq(projects.id, projectId), eq(projects.visitorId, visitorId)));
+        } catch (err) {
+          console.error("[/api/chat planner onFinish] persist failed:", err);
+        }
+      },
+    });
+  }
+
+  // ========== 分支 B：Alex 工程师（构建模式 / 确认计划后执行）==========
   let baseFiles: ProjectFiles = { ...STARTER_FILES };
   const currentVersionId = project.currentVersionId;
   if (currentVersionId) {
@@ -73,21 +218,14 @@ export async function POST(request: Request) {
     }
   }
 
+  const approvedPlan = extractLatestPlan(incomingMessages);
   const writtenFiles = new Map<string, string>();
   const deletedPaths = new Set<string>();
   let finishTitle: string | null = null;
 
-  const provider = createOpenAICompatible({
-    name: "atoms-llm",
-    baseURL: process.env.LLM_BASE_URL,
-    apiKey: process.env.LLM_API_KEY,
-  });
-
-  const modelMessages = await convertToModelMessages(incomingMessages);
-
   const result = streamText({
     model: provider.chatModel(process.env.LLM_MODEL),
-    system: buildEngineerSystemPrompt(baseFiles),
+    system: buildEngineerSystemPrompt(baseFiles, approvedPlan),
     messages: modelMessages,
     maxOutputTokens: 8192,
     stopWhen: stepCountIs(25),
@@ -144,15 +282,100 @@ export async function POST(request: Request) {
 
   return result.toUIMessageStreamResponse({
     originalMessages: incomingMessages,
+    messageMetadata: () => ({ agent: "alex" }),
     onFinish: async ({ messages: finalMessages }) => {
       try {
         const now = new Date();
-        // 保存消息（按 id upsert，且通过 setWhere 严格限定仅允许更新当前项目的消息）
+        const lastAssistant = [...finalMessages]
+          .reverse()
+          .find((m) => m.role === "assistant");
+
+        let createdVersionId: string | null = null;
+        let createdVersionNumber: number | null = null;
+        let createdVersionTitle: string | null = null;
+
+        // P5：若有文件变更，基于最新快照做增量合并并插入一条新的版本记录
+        const hasFileChanges = writtenFiles.size > 0 || deletedPaths.size > 0;
+        if (hasFileChanges) {
+          const existingVersions = await db
+            .select()
+            .from(versions)
+            .where(eq(versions.projectId, projectId))
+            .orderBy(desc(versions.number));
+
+          const latestVersion =
+            existingVersions.find((v) => v.id === project.currentVersionId) ??
+            existingVersions[0];
+          const maxNumber = existingVersions[0]?.number ?? 0;
+          const nextNumber = maxNumber + 1;
+
+          const mergedFiles: ProjectFiles = {
+            ...(latestVersion?.files ?? baseFiles),
+          };
+          for (const [filePath, content] of writtenFiles.entries()) {
+            mergedFiles[filePath] = content;
+          }
+          for (const deletedPath of deletedPaths.values()) {
+            delete mergedFiles[deletedPath];
+          }
+
+          createdVersionId = nanoid(12);
+          createdVersionNumber = nextNumber;
+          createdVersionTitle =
+            finishTitle?.trim().slice(0, 30) || `版本 ${nextNumber}`;
+
+          await db.insert(versions).values({
+            id: createdVersionId,
+            projectId,
+            number: nextNumber,
+            title: createdVersionTitle,
+            files: mergedFiles,
+            messageId: lastAssistant?.id ?? null,
+            createdAt: now,
+          });
+
+          // 首轮构建时用 finishTitle 自动命名项目
+          const shouldAutoRename =
+            nextNumber === 1 && Boolean(finishTitle?.trim());
+
+          await db
+            .update(projects)
+            .set({
+              currentVersionId: createdVersionId,
+              updatedAt: now,
+              ...(shouldAutoRename
+                ? { title: finishTitle!.trim().slice(0, 60) }
+                : {}),
+            })
+            .where(and(eq(projects.id, projectId), eq(projects.visitorId, visitorId)));
+        } else {
+          await db
+            .update(projects)
+            .set({ updatedAt: now })
+            .where(and(eq(projects.id, projectId), eq(projects.visitorId, visitorId)));
+        }
+
+        // 保存消息（通过 setWhere 严格限定仅更新当前项目归属的消息）
         for (const msg of finalMessages) {
+          const existingMeta =
+            (msg.metadata as Record<string, unknown> | undefined) ?? {};
+          const isCurrentAssistant =
+            lastAssistant && msg.id === lastAssistant.id;
           const metadata =
-            (msg.metadata as Record<string, unknown> | undefined) ?? {
-              agent: msg.role === "assistant" ? "alex" : undefined,
-            };
+            msg.role === "assistant"
+              ? {
+                  ...existingMeta,
+                  agent: existingMeta.agent ?? "alex",
+                  ...(isCurrentAssistant && createdVersionId
+                    ? {
+                        versionId: createdVersionId,
+                        versionNumber: createdVersionNumber,
+                        versionTitle: createdVersionTitle,
+                      }
+                    : {}),
+                }
+              : existingMeta;
+
           await db
             .insert(messagesTable)
             .values({
@@ -172,50 +395,8 @@ export async function POST(request: Request) {
               setWhere: eq(messagesTable.projectId, projectId),
             });
         }
-
-        // 基于最新已落库版本做增量合并，避免并发生成时整份快照互相覆盖
-        const hasFileChanges = writtenFiles.size > 0 || deletedPaths.size > 0;
-        if (hasFileChanges) {
-          const [latestProject] = await db
-            .select({ currentVersionId: projects.currentVersionId })
-            .from(projects)
-            .where(and(eq(projects.id, projectId), eq(projects.visitorId, visitorId)))
-            .limit(1);
-
-          const targetVersionId = latestProject?.currentVersionId ?? currentVersionId;
-          if (targetVersionId) {
-            const [latestVersion] = await db
-              .select()
-              .from(versions)
-              .where(and(eq(versions.id, targetVersionId), eq(versions.projectId, projectId)))
-              .limit(1);
-
-            const mergedFiles: ProjectFiles = {
-              ...(latestVersion?.files ?? baseFiles),
-            };
-            for (const [filePath, content] of writtenFiles.entries()) {
-              mergedFiles[filePath] = content;
-            }
-            for (const deletedPath of deletedPaths.values()) {
-              delete mergedFiles[deletedPath];
-            }
-
-            await db
-              .update(versions)
-              .set({
-                files: mergedFiles,
-                title: finishTitle ?? latestVersion?.title ?? "已更新",
-              })
-              .where(and(eq(versions.id, targetVersionId), eq(versions.projectId, projectId)));
-          }
-        }
-
-        await db
-          .update(projects)
-          .set({ updatedAt: now })
-          .where(and(eq(projects.id, projectId), eq(projects.visitorId, visitorId)));
       } catch (err) {
-        console.error("[/api/chat onFinish] persist failed:", err);
+        console.error("[/api/chat engineer onFinish] persist failed:", err);
       }
     },
   });

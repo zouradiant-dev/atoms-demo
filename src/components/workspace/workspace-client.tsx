@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
@@ -13,6 +13,7 @@ import {
   Eye,
   History,
   Radio,
+  RotateCcw,
   Share2,
   Sparkles,
   Square,
@@ -20,15 +21,17 @@ import {
   Wand2,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { Project, ProjectMode } from "@/server/db/schema";
+import type { Project, ProjectMode, Version } from "@/server/db/schema";
 import type { ProjectFiles } from "@/lib/starter-files";
 import { renameProject } from "@/server/actions/projects";
+import { listVersions, restoreVersion } from "@/server/actions/versions";
 import { useWorkspaceStore } from "@/store/workspace-store";
 import { SandpackPanel } from "@/components/workspace/sandpack-panel";
 import {
   MessageItem,
   extractToolPart,
 } from "@/components/workspace/message-item";
+import { VersionHistorySheet } from "@/components/workspace/version-history-sheet";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -41,6 +44,7 @@ import {
 interface WorkspaceClientProps {
   project: Project;
   initialMessages: UIMessage[];
+  initialVersions: Version[];
   initialFiles: ProjectFiles;
   initialPrompt?: string;
 }
@@ -48,6 +52,7 @@ interface WorkspaceClientProps {
 export function WorkspaceClient({
   project,
   initialMessages,
+  initialVersions,
   initialFiles,
   initialPrompt,
 }: WorkspaceClientProps) {
@@ -55,11 +60,22 @@ export function WorkspaceClient({
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [mode, setMode] = useState<ProjectMode>(project.mode);
   const [input, setInput] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // P5 版本状态
+  const [versionsList, setVersionsList] = useState<Version[]>(initialVersions);
+  const [currentVersionId, setCurrentVersionId] = useState<string | null>(
+    project.currentVersionId ?? initialVersions[0]?.id ?? null
+  );
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [previewingVersion, setPreviewingVersion] = useState<Version | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
 
   const {
     activeTab,
     followAgent,
     initWorkspace,
+    setFiles,
     upsertStreamingFile,
     commitFile,
     removeFile,
@@ -73,7 +89,6 @@ export function WorkspaceClient({
     refreshPreview,
   } = useWorkspaceStore();
 
-  // 初始化 store 文件
   useEffect(() => {
     initWorkspace(initialFiles);
   }, [project.id, initWorkspace, initialFiles]);
@@ -108,8 +123,7 @@ export function WorkspaceClient({
     }
   }, [error]);
 
-  // 自动发送从首页带过来的 ?q= 初始需求：
-  // 使用短定时器 + cleanup 取消，避免 React StrictMode 首次 mount/unmount 立即中断请求导致丢失
+  // 自动发送从首页带过来的 ?q= 初始需求（兼容 StrictMode 双挂载）
   const autoSentRef = useRef(false);
   useEffect(() => {
     if (!initialPrompt || autoSentRef.current || initialMessages.length > 0) {
@@ -142,6 +156,22 @@ export function WorkspaceClient({
     resetModifiedPaths,
   ]);
 
+  // 刷新版本列表与可能被自动更新的项目标题
+  const syncVersionsFromServer = useCallback(async () => {
+    try {
+      const data = await listVersions(project.id);
+      if (data.versions.length > 0) {
+        setVersionsList(data.versions);
+        setCurrentVersionId(data.currentVersionId);
+      }
+      if (data.projectTitle) {
+        setTitle(data.projectTitle);
+      }
+    } catch {
+      // 静默忽略，不影响主交互
+    }
+  }, [project.id]);
+
   // 跟随智能体：解析最新助手消息中的流式工具调用
   const committedCallsRef = useRef<Set<string>>(new Set());
   const prevStatusRef = useRef(status);
@@ -167,6 +197,7 @@ export function WorkspaceClient({
             tool.state === "input-available") &&
           path
         ) {
+          setPreviewingVersion(null);
           upsertStreamingFile(path, content);
           if (useWorkspaceStore.getState().followAgent) {
             setActiveTab("code");
@@ -202,7 +233,7 @@ export function WorkspaceClient({
     setActiveTab,
   ]);
 
-  // 生成结束时切回预览并刷新
+  // 生成结束时切回预览、刷新并拉取新版本列表
   useEffect(() => {
     const wasBusy =
       prevStatusRef.current === "submitted" ||
@@ -215,10 +246,14 @@ export function WorkspaceClient({
         setActiveTab("preview");
       }
       refreshPreview();
+      // 给后端 onFinish 一点落库缓冲，再同步版本列表
+      window.setTimeout(() => {
+        void syncVersionsFromServer();
+      }, 600);
     }
-  }, [status, clearStreaming, setActiveTab, refreshPreview]);
+  }, [status, clearStreaming, setActiveTab, refreshPreview, syncVersionsFromServer]);
 
-  // 自动滚动聊天容器内部到底部（不触发外层窗口滚动）
+  // 自动滚动聊天容器内部到底部
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (messagesContainerRef.current) {
@@ -227,12 +262,69 @@ export function WorkspaceClient({
     }
   }, [messages.length, status]);
 
-  const handleSend = (overrideText?: string) => {
+  const handleSend = (overrideText?: string, overrideMode?: ProjectMode) => {
     const text = (overrideText ?? input).trim();
     if (!text || isBusy) return;
+    if (overrideMode) {
+      setMode(overrideMode);
+      modeRef.current = overrideMode;
+    }
     if (!overrideText) setInput("");
+    setPreviewingVersion(null);
     resetModifiedPaths();
     sendMessage({ text });
+  };
+
+  const handleApprovePlan = (excludedFeatures: string[]) => {
+    const excludedNote =
+      excludedFeatures.length > 0
+        ? `\n（以下功能本次不需要实现：${excludedFeatures.join("、")}）`
+        : "";
+    handleSend(`确认计划，请 Alex 按照计划开始构建应用。${excludedNote}`, "build");
+  };
+
+  const handleRequestPlanRevision = () => {
+    setMode("plan");
+    modeRef.current = "plan";
+    inputRef.current?.focus();
+    toast.info("请在下方输入框补充修改意见，Emma 会重新调整计划");
+  };
+
+  const handlePreviewVersion = (ver: Version) => {
+    setPreviewingVersion(ver);
+    setFiles(ver.files);
+    setActiveTab("preview");
+    setHistoryOpen(false);
+    toast.info(`正在预览版本 v${ver.number}`);
+  };
+
+  const handleExitPreview = () => {
+    const current =
+      versionsList.find((v) => v.id === currentVersionId) ?? versionsList[0];
+    setPreviewingVersion(null);
+    if (current) {
+      setFiles(current.files);
+    }
+  };
+
+  const handleRestoreVersion = async (ver: Version) => {
+    if (restoringId || isBusy) return;
+    setRestoringId(ver.id);
+    const res = await restoreVersion(project.id, ver.id);
+    setRestoringId(null);
+
+    if ("error" in res) {
+      toast.error(res.error);
+      return;
+    }
+
+    setVersionsList(res.versions);
+    setCurrentVersionId(res.currentVersionId);
+    setPreviewingVersion(null);
+    setFiles(res.version.files);
+    setActiveTab("preview");
+    setHistoryOpen(false);
+    toast.success(`已恢复到 v${ver.number}（生成新版本 v${res.version.number}）`);
   };
 
   const handleSaveTitle = async () => {
@@ -261,6 +353,25 @@ export function WorkspaceClient({
     const found = [...messages].reverse().find((m) => m.role === "assistant");
     return found?.id;
   }, [messages]);
+
+  const versionByMessageId = useMemo(() => {
+    const map = new Map<string, Version>();
+    for (const v of versionsList) {
+      if (v.messageId) map.set(v.messageId, v);
+    }
+    return map;
+  }, [versionsList]);
+
+  const activeAgentLabel = useMemo(() => {
+    const lastAssistant = [...messages]
+      .reverse()
+      .find((m) => m.role === "assistant");
+    const meta = (lastAssistant?.metadata as Record<string, unknown> | undefined) ?? {};
+    if (meta.agent === "emma" || (mode === "plan" && !isBusy)) {
+      return "Emma 正在规划方案…";
+    }
+    return "Alex 正在工作…";
+  }, [messages, mode, isBusy]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
@@ -304,11 +415,15 @@ export function WorkspaceClient({
 
           <Button
             variant="ghost"
-            size="icon-xs"
-            onClick={() => toast.info("版本历史抽屉将在 P5 阶段接入")}
+            size="xs"
+            onClick={() => setHistoryOpen(true)}
             title="版本历史"
+            className="gap-1 text-muted-foreground hover:text-foreground"
           >
-            <History className="size-3.5 text-muted-foreground" />
+            <History className="size-3.5" />
+            <span className="text-[11px] font-mono">
+              v{versionsList.find((v) => v.id === currentVersionId)?.number ?? 0}
+            </span>
           </Button>
         </div>
 
@@ -393,28 +508,40 @@ export function WorkspaceClient({
                 <div className="flex size-10 items-center justify-center rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300">
                   <Sparkles className="size-5" />
                 </div>
-                <p className="text-sm font-medium">开始与 Alex 对话</p>
+                <p className="text-sm font-medium">开始与 AI 团队对话</p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  描述你想构建的应用或修改意见，Alex 会实时写入代码并在右侧渲染预览。
+                  构建模式下 Alex 会直接编写代码；切换到计划模式可先由 Emma 规划方案，你确认后再构建。
                 </p>
               </div>
             ) : (
-              messages.map((msg) => (
-                <MessageItem
-                  key={msg.id}
-                  message={msg}
-                  isStreamingMessage={isBusy && msg.id === lastAssistantId}
-                  isLastAssistant={msg.id === lastAssistantId}
-                  onOpenFile={handleOpenFile}
-                  onSuggestionClick={(text) => handleSend(text)}
-                />
-              ))
+              messages.map((msg) => {
+                const linkedVersion = versionByMessageId.get(msg.id);
+                return (
+                  <MessageItem
+                    key={msg.id}
+                    message={msg}
+                    isStreamingMessage={isBusy && msg.id === lastAssistantId}
+                    isLastAssistant={msg.id === lastAssistantId}
+                    linkedVersion={linkedVersion}
+                    isCurrentVersion={
+                      Boolean(linkedVersion) &&
+                      linkedVersion?.id === currentVersionId
+                    }
+                    isBusy={isBusy}
+                    onOpenFile={handleOpenFile}
+                    onSuggestionClick={(text) => handleSend(text, "build")}
+                    onRestoreVersion={handleRestoreVersion}
+                    onApprovePlan={handleApprovePlan}
+                    onRequestPlanRevision={handleRequestPlanRevision}
+                  />
+                );
+              })
             )}
 
             {isBusy && (
               <div className="flex items-center gap-2 text-xs text-indigo-300 px-1">
                 <span className="size-2 rounded-full bg-indigo-400 animate-pulse" />
-                <span>Alex 正在工作…</span>
+                <span>{activeAgentLabel}</span>
               </div>
             )}
           </div>
@@ -423,6 +550,7 @@ export function WorkspaceClient({
           <div className="shrink-0 border-t border-border p-3 bg-sidebar/40">
             <div className="rounded-xl border border-border bg-card/90 focus-within:border-indigo-500/50 transition-colors">
               <textarea
+                ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -433,7 +561,9 @@ export function WorkspaceClient({
                 }}
                 placeholder={
                   isBusy
-                    ? "Alex 正在构建中…"
+                    ? "智能体正在工作中…"
+                    : mode === "plan"
+                    ? "描述你的需求或对计划的调整，Emma 会先输出结构化方案…"
                     : "继续描述修改意见，例如：把主题改成深色模式…"
                 }
                 rows={3}
@@ -456,7 +586,7 @@ export function WorkspaceClient({
                     )}
                     <ChevronDown className="size-3 text-muted-foreground" />
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-56">
+                  <DropdownMenuContent align="start" className="w-60">
                     <DropdownMenuItem
                       onClick={() => setMode("build")}
                       className="flex flex-col items-start gap-0.5 py-2"
@@ -473,11 +603,11 @@ export function WorkspaceClient({
                       <div className="flex items-center gap-1.5 text-xs font-medium">
                         计划模式
                         <Badge className="h-4 px-1 text-[10px] bg-violet-500/20 text-violet-300 border-0">
-                          P6
+                          新
                         </Badge>
                       </div>
                       <span className="text-[11px] text-muted-foreground">
-                        Emma 先出方案，确认后再构建
+                        Emma 先规划，你确认后 Alex 再构建
                       </span>
                     </DropdownMenuItem>
                   </DropdownMenuContent>
@@ -509,16 +639,66 @@ export function WorkspaceClient({
         </section>
 
         {/* 右侧 Sandpack 预览 + 代码区 */}
-        <section className="hidden md:flex flex-1 min-w-0 flex-col">
-          <SandpackPanel
-            onFixError={(errText) =>
-              handleSend(
-                `预览运行出错，请检查导出/导入和代码逻辑并修复以下报错：\n\`\`\`\n${errText.slice(0, 1200)}\n\`\`\``
-              )
-            }
-          />
+        <section className="hidden md:flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden">
+          {/* 历史版本预览横幅 */}
+          {previewingVersion && (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-200">
+              <div className="flex items-center gap-2 min-w-0">
+                <History className="size-3.5 shrink-0 text-amber-400" />
+                <span className="truncate">
+                  正在预览历史版本 <strong>v{previewingVersion.number}</strong>（
+                  {previewingVersion.title}）
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={handleExitPreview}
+                  className="text-amber-100 hover:bg-amber-500/20 text-xs"
+                >
+                  返回当前
+                </Button>
+                <Button
+                  size="xs"
+                  disabled={Boolean(restoringId)}
+                  onClick={() => handleRestoreVersion(previewingVersion)}
+                  className="bg-amber-500 text-neutral-950 hover:bg-amber-400 text-xs"
+                >
+                  <RotateCcw className="size-3" />
+                  恢复此版本
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex-1 min-h-0">
+            <SandpackPanel
+              onFixError={(errText) =>
+                handleSend(
+                  `预览运行出错，请检查导出/导入和代码逻辑并修复以下报错：\n\`\`\`\n${errText.slice(
+                    0,
+                    1200
+                  )}\n\`\`\``,
+                  "build"
+                )
+              }
+            />
+          </div>
         </section>
       </div>
+
+      {/* P5 版本历史右侧抽屉 */}
+      <VersionHistorySheet
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        versions={versionsList}
+        currentVersionId={currentVersionId}
+        previewingVersionId={previewingVersion?.id ?? null}
+        restoringId={restoringId}
+        onPreview={handlePreviewVersion}
+        onRestore={handleRestoreVersion}
+      />
     </div>
   );
 }

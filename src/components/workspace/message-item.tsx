@@ -5,16 +5,24 @@ import type { UIMessage } from "ai";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
+  AlertCircle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardList,
   FileCode2,
+  Layers,
   Loader2,
+  RotateCcw,
   Sparkles,
   Trash2,
   Workflow,
-  AlertCircle,
 } from "lucide-react";
+import type { Version } from "@/server/db/schema";
+import type { ProductPlan } from "@/server/agents/prompts";
+import { PlanCard } from "@/components/workspace/plan-card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 
 export interface ExtractedTool {
   toolName: string;
@@ -54,8 +62,14 @@ interface MessageItemProps {
   message: UIMessage;
   isStreamingMessage: boolean;
   isLastAssistant: boolean;
+  linkedVersion?: Version;
+  isCurrentVersion?: boolean;
+  isBusy?: boolean;
   onOpenFile: (path: string) => void;
   onSuggestionClick?: (text: string) => void;
+  onRestoreVersion?: (version: Version) => void;
+  onApprovePlan?: (excludedFeatures: string[]) => void;
+  onRequestPlanRevision?: () => void;
 }
 
 type TimelineGroup =
@@ -66,8 +80,14 @@ export function MessageItem({
   message,
   isStreamingMessage,
   isLastAssistant,
+  linkedVersion,
+  isCurrentVersion,
+  isBusy,
   onOpenFile,
   onSuggestionClick,
+  onRestoreVersion,
+  onApprovePlan,
+  onRequestPlanRevision,
 }: MessageItemProps) {
   const [workflowOpen, setWorkflowOpen] = useState(true);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -87,9 +107,10 @@ export function MessageItem({
     );
   }
 
-  // 解析助手消息的 parts：时间线步骤 + 结尾 finish 卡片
+  // 解析助手消息的 parts：时间线步骤 + 结尾 finish 卡片 + 计划卡片
   const groups: TimelineGroup[] = [];
   let finishTool: ExtractedTool | null = null;
+  let planTool: ExtractedTool | null = null;
   let stepCount = 0;
 
   message.parts.forEach((part, idx) => {
@@ -108,6 +129,11 @@ export function MessageItem({
       return;
     }
 
+    if (tool.toolName === "submit_plan") {
+      planTool = tool;
+      return;
+    }
+
     if (tool.toolName === "write_file" || tool.toolName === "delete_file") {
       stepCount += 1;
       const prev = groups[groups.length - 1];
@@ -123,6 +149,9 @@ export function MessageItem({
     }
   });
 
+  const meta = (message.metadata as Record<string, unknown> | undefined) ?? {};
+  const isEmma = meta.agent === "emma" || Boolean(planTool);
+
   const finishData = finishTool
     ? ((finishTool as ExtractedTool).output ?? (finishTool as ExtractedTool).input)
     : undefined;
@@ -132,21 +161,70 @@ export function MessageItem({
     ? (finishData.suggestions.filter((s): s is string => typeof s === "string") as string[])
     : [];
 
+  const planData = planTool
+    ? (((planTool as ExtractedTool).output ??
+        (planTool as ExtractedTool).input) as Partial<ProductPlan> | undefined)
+    : undefined;
+  const isPlanStreaming = Boolean(
+    planTool &&
+      ((planTool as ExtractedTool).state === "input-streaming" ||
+        (planTool as ExtractedTool).state === "input-available")
+  );
+
   const isExpanded = isStreamingMessage ? true : workflowOpen;
 
   return (
     <div className="space-y-3">
-      {/* 助手头像头栏 */}
+      {/* 助手头像头栏（Emma 紫色 / Alex 靛蓝） */}
       <div className="flex items-center gap-2">
-        <div className="flex size-6 items-center justify-center rounded-full bg-indigo-500/20 border border-indigo-500/40 text-indigo-300">
-          <Sparkles className="size-3.5" />
-        </div>
-        <span className="text-xs font-medium text-foreground">Alex</span>
-        <span className="text-[11px] text-muted-foreground">· 工程师</span>
+        {isEmma ? (
+          <>
+            <div className="flex size-6 items-center justify-center rounded-full bg-violet-500/20 border border-violet-500/40 text-violet-300">
+              <ClipboardList className="size-3.5" />
+            </div>
+            <span className="text-xs font-medium text-foreground">Emma</span>
+            <span className="text-[11px] text-violet-300/80">· 产品经理</span>
+          </>
+        ) : (
+          <>
+            <div className="flex size-6 items-center justify-center rounded-full bg-indigo-500/20 border border-indigo-500/40 text-indigo-300">
+              <Sparkles className="size-3.5" />
+            </div>
+            <span className="text-xs font-medium text-foreground">Alex</span>
+            <span className="text-[11px] text-muted-foreground">· 工程师</span>
+          </>
+        )}
       </div>
 
-      {/* 可折叠工作流程时间线 */}
-      {groups.length > 0 && (
+      {/* Emma 的引导说明（纯文本，不用代码工作流折叠壳） */}
+      {isEmma && groups.length > 0 && (
+        <div className="space-y-2 text-xs leading-relaxed text-neutral-300">
+          {groups.map((g) =>
+            g.kind === "text" ? (
+              <div
+                key={g.key}
+                className="prose prose-invert prose-xs max-w-none [&_p]:my-1"
+              >
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{g.text}</ReactMarkdown>
+              </div>
+            ) : null
+          )}
+        </div>
+      )}
+
+      {/* Emma 计划确认卡片 */}
+      {planData && (
+        <PlanCard
+          plan={planData}
+          isStreaming={isPlanStreaming}
+          canApprove={isLastAssistant && !isBusy}
+          onApprove={(excluded) => onApprovePlan?.(excluded)}
+          onRequestRevision={() => onRequestPlanRevision?.()}
+        />
+      )}
+
+      {/* Alex 可折叠工作流程时间线 */}
+      {!isEmma && groups.length > 0 && (
         <div className="rounded-xl border border-border/80 bg-card/40 overflow-hidden">
           <button
             type="button"
@@ -271,9 +349,9 @@ export function MessageItem({
         </div>
       )}
 
-      {/* 完成总结与建议气泡 */}
+      {/* 完成总结 */}
       {finishSummary && (
-        <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3.5 space-y-2.5">
+        <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3.5 space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-300">
             <CheckCircle2 className="size-3.5" />
             <span>{finishTitle || "构建完成"}</span>
@@ -284,12 +362,44 @@ export function MessageItem({
         </div>
       )}
 
+      {/* P5 版本快照卡片 */}
+      {linkedVersion && !isStreamingMessage && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card/60 px-3 py-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Layers className="size-3.5 shrink-0 text-indigo-400" />
+            <Badge
+              variant="secondary"
+              className="font-mono text-[10px] px-1.5 py-0 shrink-0"
+            >
+              版本 {linkedVersion.number}
+            </Badge>
+            <span className="text-xs text-foreground truncate">
+              {linkedVersion.title}
+            </span>
+          </div>
+          {!isCurrentVersion && onRestoreVersion && (
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={isBusy}
+              onClick={() => onRestoreVersion(linkedVersion)}
+              className="text-[11px] text-indigo-300 hover:text-indigo-200 shrink-0"
+            >
+              <RotateCcw className="size-3" />
+              恢复到此版本
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* 后续建议气泡 */}
       {isLastAssistant && !isStreamingMessage && finishSuggestions.length > 0 && (
         <div className="flex flex-wrap gap-1.5 pt-0.5">
           {finishSuggestions.map((suggestion) => (
             <button
               key={suggestion}
               type="button"
+              disabled={isBusy}
               onClick={() => onSuggestionClick?.(suggestion)}
               className="rounded-full border border-border bg-card/70 px-3 py-1 text-[11px] text-muted-foreground hover:border-indigo-500/50 hover:text-foreground transition-colors"
             >

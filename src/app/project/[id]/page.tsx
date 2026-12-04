@@ -40,6 +40,7 @@ export default async function ProjectPage({
     <WorkspaceClient
       project={detail.project}
       initialMessages={initialMessages}
+      initialVersions={detail.versions}
       initialFiles={initialFiles}
       initialPrompt={q}
     />

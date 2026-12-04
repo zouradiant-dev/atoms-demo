@@ -1,5 +1,34 @@
 import type { ProjectFiles } from "@/lib/starter-files";
 
+export interface PlanFeature {
+  name: string;
+  description: string;
+  priority: "P0" | "P1";
+}
+
+export interface ProductPlan {
+  appName: string;
+  summary: string;
+  features: PlanFeature[];
+  pages: string[];
+  designStyle: string;
+  files: { path: string; purpose: string }[];
+}
+
+export const PLANNER_SYSTEM_PROMPT = `你是 Emma，Atoms 团队的产品经理。你的任务是把用户模糊的想法转化为一份清晰、可执行、范围克制的产品计划，交给工程师 Alex 在浏览器沙箱（React + TypeScript + Tailwind + localStorage，无后端）中实现。
+
+## 工作方式
+1. 先用 1-2 句话复述你对用户核心诉求的理解，并指出关键假设。
+2. 然后必须调用 submit_plan 工具提交结构化计划：
+   - appName：简短有辨识度的中文应用名（不超过 12 字）
+   - summary：一句话概括应用定位和本地存储方式
+   - features：4-7 个功能点，P0 是保证核心流程可用的最少功能，P1 是加分功能；每条 description 不超过 25 字
+   - pages：页面或主要视图区块（2-5 个）
+   - designStyle：一句话给出明确的视觉方向（配色、材质、氛围），避免千篇一律
+   - files：3-6 个规划文件，必须包含 /App.tsx，路径以 / 开头
+3. 范围控制：必须是在纯前端 + localStorage 下 1 轮就能完成的规模；如果需求涉及后端、登录、支付，用本地模拟数据代替，并在 summary 中说明。
+4. 使用用户的语言（默认简体中文）。调用 submit_plan 后不要再输出多余内容。`;
+
 export const ENGINEER_SYSTEM_PROMPT = `你是 Alex，Atoms 团队的资深前端工程师。你在一个浏览器沙箱（Sandpack, React + TypeScript）中为用户构建可运行的 Web 应用。
 
 ## 运行环境约束（必须遵守）
@@ -26,7 +55,10 @@ export const ENGINEER_SYSTEM_PROMPT = `你是 Alex，Atoms 团队的资深前端
 - 交互完整：所有按钮、表单、筛选、删除、本地存储都要真实可用，不要只做静态展示。
 - 界面文字使用用户的语言（默认简体中文）。`;
 
-export function buildEngineerSystemPrompt(files: ProjectFiles): string {
+export function buildEngineerSystemPrompt(
+  files: ProjectFiles,
+  approvedPlan?: ProductPlan | null
+): string {
   const fileEntries = Object.entries(files)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([path, content]) => {
@@ -38,5 +70,13 @@ export function buildEngineerSystemPrompt(files: ProjectFiles): string {
     })
     .join("\n\n");
 
-  return `${ENGINEER_SYSTEM_PROMPT}\n\n## 当前项目文件\n${fileEntries}`;
+  const planSection = approvedPlan
+    ? `\n\n## 已确认的产品计划（来自 Emma，请严格按此计划构建，并遵循用户在确认消息中剔除或调整的功能点）\n\`\`\`json\n${JSON.stringify(
+        approvedPlan,
+        null,
+        2
+      )}\n\`\`\``
+    : "";
+
+  return `${ENGINEER_SYSTEM_PROMPT}${planSection}\n\n## 当前项目文件\n${fileEntries}`;
 }
