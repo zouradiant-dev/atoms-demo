@@ -66,15 +66,15 @@ export async function POST(request: Request) {
     const [ver] = await db
       .select()
       .from(versions)
-      .where(eq(versions.id, currentVersionId))
+      .where(and(eq(versions.id, currentVersionId), eq(versions.projectId, projectId)))
       .limit(1);
     if (ver) {
       baseFiles = { ...ver.files };
     }
   }
 
-  const workingFiles = new Map<string, string>(Object.entries(baseFiles));
-  let hasFileChanges = false;
+  const writtenFiles = new Map<string, string>();
+  const deletedPaths = new Set<string>();
   let finishTitle: string | null = null;
 
   const provider = createOpenAICompatible({
@@ -103,8 +103,8 @@ export async function POST(request: Request) {
           if (normalized === "/index.tsx") {
             return { ok: false, path: normalized, error: "不要修改入口文件 /index.tsx" };
           }
-          workingFiles.set(normalized, content);
-          hasFileChanges = true;
+          writtenFiles.set(normalized, content);
+          deletedPaths.delete(normalized);
           const lines = content.split("\n").length;
           return { ok: true, path: normalized, lines };
         },
@@ -119,8 +119,8 @@ export async function POST(request: Request) {
           if (normalized === "/index.tsx" || normalized === "/App.tsx") {
             return { ok: false, path: normalized, error: "不能删除核心入口文件" };
           }
-          workingFiles.delete(normalized);
-          hasFileChanges = true;
+          writtenFiles.delete(normalized);
+          deletedPaths.add(normalized);
           return { ok: true, path: normalized };
         },
       }),
@@ -147,8 +147,12 @@ export async function POST(request: Request) {
     onFinish: async ({ messages: finalMessages }) => {
       try {
         const now = new Date();
-        // 保存消息（按 id upsert）
+        // 保存消息（按 id upsert，且通过 setWhere 严格限定仅允许更新当前项目的消息）
         for (const msg of finalMessages) {
+          const metadata =
+            (msg.metadata as Record<string, unknown> | undefined) ?? {
+              agent: msg.role === "assistant" ? "alex" : undefined,
+            };
           await db
             .insert(messagesTable)
             .values({
@@ -156,38 +160,60 @@ export async function POST(request: Request) {
               projectId,
               role: msg.role,
               parts: msg.parts as unknown[],
-              metadata: (msg.metadata as Record<string, unknown> | undefined) ?? {
-                agent: msg.role === "assistant" ? "alex" : undefined,
-              },
+              metadata,
               createdAt: now,
             })
             .onConflictDoUpdate({
               target: messagesTable.id,
               set: {
                 parts: msg.parts as unknown[],
-                metadata: (msg.metadata as Record<string, unknown> | undefined) ?? {
-                  agent: msg.role === "assistant" ? "alex" : undefined,
-                },
+                metadata,
               },
+              setWhere: eq(messagesTable.projectId, projectId),
             });
         }
 
-        // P4 阶段：先将 workingFiles 写回 currentVersion，保证刷新后代码保留（P5 升级为完整版本快照）
-        if (hasFileChanges && currentVersionId) {
-          const nextFiles: ProjectFiles = Object.fromEntries(workingFiles.entries());
-          await db
-            .update(versions)
-            .set({
-              files: nextFiles,
-              title: finishTitle ?? "已更新",
-            })
-            .where(eq(versions.id, currentVersionId));
+        // 基于最新已落库版本做增量合并，避免并发生成时整份快照互相覆盖
+        const hasFileChanges = writtenFiles.size > 0 || deletedPaths.size > 0;
+        if (hasFileChanges) {
+          const [latestProject] = await db
+            .select({ currentVersionId: projects.currentVersionId })
+            .from(projects)
+            .where(and(eq(projects.id, projectId), eq(projects.visitorId, visitorId)))
+            .limit(1);
+
+          const targetVersionId = latestProject?.currentVersionId ?? currentVersionId;
+          if (targetVersionId) {
+            const [latestVersion] = await db
+              .select()
+              .from(versions)
+              .where(and(eq(versions.id, targetVersionId), eq(versions.projectId, projectId)))
+              .limit(1);
+
+            const mergedFiles: ProjectFiles = {
+              ...(latestVersion?.files ?? baseFiles),
+            };
+            for (const [filePath, content] of writtenFiles.entries()) {
+              mergedFiles[filePath] = content;
+            }
+            for (const deletedPath of deletedPaths.values()) {
+              delete mergedFiles[deletedPath];
+            }
+
+            await db
+              .update(versions)
+              .set({
+                files: mergedFiles,
+                title: finishTitle ?? latestVersion?.title ?? "已更新",
+              })
+              .where(and(eq(versions.id, targetVersionId), eq(versions.projectId, projectId)));
+          }
         }
 
         await db
           .update(projects)
           .set({ updatedAt: now })
-          .where(eq(projects.id, projectId));
+          .where(and(eq(projects.id, projectId), eq(projects.visitorId, visitorId)));
       } catch (err) {
         console.error("[/api/chat onFinish] persist failed:", err);
       }
