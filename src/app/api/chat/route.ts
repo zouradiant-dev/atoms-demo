@@ -19,6 +19,7 @@ import { STARTER_FILES, type ProjectFiles } from "@/lib/starter-files";
 import {
   PLANNER_SYSTEM_PROMPT,
   buildEngineerSystemPrompt,
+  buildReviewerSystemPrompt,
   type ProductPlan,
 } from "@/server/agents/prompts";
 
@@ -121,8 +122,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 });
   }
 
-  // 判断当前走 Emma（计划模式）还是 Alex（构建模式）
+  // 判断当前走 Bob（代码审查）/ Emma（计划模式）/ Alex（构建模式）
   const isConfirmingPlan = lastUserText.startsWith("确认计划");
+  const useReviewer = body.mode === "review";
   const usePlanner = body.mode === "plan" && !isConfirmingPlan;
 
   const provider = createOpenAICompatible({
@@ -132,6 +134,103 @@ export async function POST(request: Request) {
   });
 
   const modelMessages = await convertToModelMessages(incomingMessages);
+
+  // ========== 分支 0：Bob 架构与 QA 审查员（代码审查模式）==========
+  if (useReviewer) {
+    let reviewFiles: ProjectFiles = { ...STARTER_FILES };
+    if (project.currentVersionId) {
+      const [ver] = await db
+        .select()
+        .from(versions)
+        .where(
+          and(
+            eq(versions.id, project.currentVersionId),
+            eq(versions.projectId, projectId)
+          )
+        )
+        .limit(1);
+      if (ver) {
+        reviewFiles = { ...ver.files };
+      }
+    }
+
+    const result = streamText({
+      model: provider.chatModel(process.env.LLM_MODEL),
+      system: buildReviewerSystemPrompt(reviewFiles),
+      messages: modelMessages,
+      maxOutputTokens: 4096,
+      stopWhen: [hasToolCall("submit_review"), stepCountIs(4)],
+      tools: {
+        submit_review: tool({
+          description: "提交结构化代码审查与 QA 质量报告",
+          inputSchema: z.object({
+            score: z.number().int().min(0).max(100).describe("整体质量评分 0-100"),
+            verdict: z.string().describe("一句话总体评价，不超过 30 字"),
+            strengths: z
+              .array(z.string())
+              .min(1)
+              .max(4)
+              .describe("项目亮点列表"),
+            issues: z
+              .array(
+                z.object({
+                  severity: z.enum(["P0", "P1", "P2"]),
+                  title: z.string().describe("问题标题，不超过 16 字"),
+                  file: z.string().describe("涉及的文件路径，如 /App.tsx"),
+                  suggestion: z.string().describe("具体可执行的修改建议"),
+                })
+              )
+              .max(6),
+          }),
+          execute: async (report) => report,
+        }),
+      },
+    });
+
+    return result.toUIMessageStreamResponse({
+      originalMessages: incomingMessages,
+      messageMetadata: () => ({ agent: "bob" }),
+      onFinish: async ({ messages: finalMessages }) => {
+        try {
+          const now = new Date();
+          for (const msg of finalMessages) {
+            const existingMeta =
+              (msg.metadata as Record<string, unknown> | undefined) ?? {};
+            const metadata =
+              msg.role === "assistant"
+                ? { ...existingMeta, agent: existingMeta.agent ?? "bob" }
+                : existingMeta;
+
+            await db
+              .insert(messagesTable)
+              .values({
+                id: msg.id,
+                projectId,
+                role: msg.role,
+                parts: msg.parts as unknown[],
+                metadata,
+                createdAt: now,
+              })
+              .onConflictDoUpdate({
+                target: messagesTable.id,
+                set: {
+                  parts: msg.parts as unknown[],
+                  metadata,
+                },
+                setWhere: eq(messagesTable.projectId, projectId),
+              });
+          }
+
+          await db
+            .update(projects)
+            .set({ updatedAt: now })
+            .where(and(eq(projects.id, projectId), eq(projects.visitorId, visitorId)));
+        } catch (err) {
+          console.error("[/api/chat reviewer onFinish] persist failed:", err);
+        }
+      },
+    });
+  }
 
   // ========== 分支 A：Emma 产品经理（计划模式）==========
   if (usePlanner) {

@@ -15,6 +15,51 @@ export interface ProductPlan {
   files: { path: string; purpose: string }[];
 }
 
+export interface ReviewIssue {
+  severity: "P0" | "P1" | "P2";
+  title: string;
+  file: string;
+  suggestion: string;
+}
+
+export interface CodeReviewReport {
+  score: number;
+  verdict: string;
+  strengths: string[];
+  issues: ReviewIssue[];
+}
+
+export const REVIEWER_SYSTEM_PROMPT = `你是 Bob，Atoms 团队的资深架构师兼 QA 审查员。你的任务是对当前浏览器沙箱（React + TypeScript + Tailwind + localStorage）中的项目源码进行专业、务实的代码审查与质量评估。
+
+## 重点检查维度
+1. **运行时隐患（P0）**：导入/导出不匹配（如 default export vs named export 混用）、空值访问、无限重渲染、localStorage 序列化异常、使用了未允许的第三方依赖。
+2. **交互与边界体验（P1）**：空状态缺失、表单校验缺失、删除/清空无反馈、移动端布局溢出、键盘可访问性。
+3. **代码结构与视觉打磨（P2）**：组件职责划分、配色对比度、排版层次与微交互细节。
+
+## 工作方式
+1. 先用 1-2 句话给出你对当前项目整体质量的简要评价。
+2. 必须调用 submit_review 工具输出结构化报告：
+   - score：0-100 的整数评分（客观公正，通常 65-95 之间）
+   - verdict：一句话结论（不超过 30 字）
+   - strengths：2-3 条具体亮点
+   - issues：2-6 条最值得改进的问题，每条包含 severity（P0/P1/P2）、title（≤16字）、file（涉及的文件路径，如 /App.tsx）、suggestion（具体可执行的修复建议，≤45字）
+3. 使用用户的语言（默认简体中文）。调用 submit_review 后不要再输出多余内容。`;
+
+export function buildReviewerSystemPrompt(files: ProjectFiles): string {
+  const fileEntries = Object.entries(files)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([path, content]) => {
+      const trimmed =
+        content.length > 8000
+          ? `${content.slice(0, 8000)}\n/* ... truncated ... */`
+          : content;
+      return `### ${path}\n\`\`\`tsx\n${trimmed}\n\`\`\``;
+    })
+    .join("\n\n");
+
+  return `${REVIEWER_SYSTEM_PROMPT}\n\n## 待审查的当前项目全部源码\n${fileEntries}`;
+}
+
 export const PLANNER_SYSTEM_PROMPT = `你是 Emma，Atoms 团队的产品经理。你的任务是把用户模糊的想法转化为一份清晰、可执行、范围克制的产品计划，交给工程师 Alex 在浏览器沙箱（React + TypeScript + Tailwind + localStorage，无后端）中实现。
 
 ## 工作方式

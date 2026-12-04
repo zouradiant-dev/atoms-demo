@@ -14,13 +14,19 @@ import {
   Layers,
   Loader2,
   RotateCcw,
+  ShieldAlert,
   Sparkles,
   Trash2,
   Workflow,
 } from "lucide-react";
 import type { Version } from "@/server/db/schema";
-import type { ProductPlan } from "@/server/agents/prompts";
+import type {
+  CodeReviewReport,
+  ProductPlan,
+  ReviewIssue,
+} from "@/server/agents/prompts";
 import { PlanCard } from "@/components/workspace/plan-card";
+import { ReviewCard } from "@/components/workspace/review-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
@@ -70,6 +76,7 @@ interface MessageItemProps {
   onRestoreVersion?: (version: Version) => void;
   onApprovePlan?: (excludedFeatures: string[]) => void;
   onRequestPlanRevision?: () => void;
+  onFixReviewIssues?: (issues: ReviewIssue[]) => void;
 }
 
 type TimelineGroup =
@@ -88,6 +95,7 @@ export function MessageItem({
   onRestoreVersion,
   onApprovePlan,
   onRequestPlanRevision,
+  onFixReviewIssues,
 }: MessageItemProps) {
   const [workflowOpen, setWorkflowOpen] = useState(true);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -107,10 +115,11 @@ export function MessageItem({
     );
   }
 
-  // 解析助手消息的 parts：时间线步骤 + 结尾 finish 卡片 + 计划卡片
+  // 解析助手消息的 parts：时间线步骤 + 结尾 finish 卡片 + 计划卡片 + 审查卡片
   const groups: TimelineGroup[] = [];
   let finishTool: ExtractedTool | null = null;
   let planTool: ExtractedTool | null = null;
+  let reviewTool: ExtractedTool | null = null;
   let stepCount = 0;
 
   message.parts.forEach((part, idx) => {
@@ -134,6 +143,11 @@ export function MessageItem({
       return;
     }
 
+    if (tool.toolName === "submit_review") {
+      reviewTool = tool;
+      return;
+    }
+
     if (tool.toolName === "write_file" || tool.toolName === "delete_file") {
       stepCount += 1;
       const prev = groups[groups.length - 1];
@@ -150,7 +164,8 @@ export function MessageItem({
   });
 
   const meta = (message.metadata as Record<string, unknown> | undefined) ?? {};
-  const isEmma = meta.agent === "emma" || Boolean(planTool);
+  const isBob = meta.agent === "bob" || Boolean(reviewTool);
+  const isEmma = !isBob && (meta.agent === "emma" || Boolean(planTool));
 
   const finishData = finishTool
     ? ((finishTool as ExtractedTool).output ?? (finishTool as ExtractedTool).input)
@@ -171,13 +186,31 @@ export function MessageItem({
         (planTool as ExtractedTool).state === "input-available")
   );
 
+  const reviewData = reviewTool
+    ? (((reviewTool as ExtractedTool).output ??
+        (reviewTool as ExtractedTool).input) as Partial<CodeReviewReport> | undefined)
+    : undefined;
+  const isReviewStreaming = Boolean(
+    reviewTool &&
+      ((reviewTool as ExtractedTool).state === "input-streaming" ||
+        (reviewTool as ExtractedTool).state === "input-available")
+  );
+
   const isExpanded = isStreamingMessage ? true : workflowOpen;
 
   return (
     <div className="space-y-3">
-      {/* 助手头像头栏（Emma 紫色 / Alex 靛蓝） */}
+      {/* 助手头像头栏（Emma 紫色 / Bob 琥珀色 / Alex 靛蓝） */}
       <div className="flex items-center gap-2">
-        {isEmma ? (
+        {isBob ? (
+          <>
+            <div className="flex size-6 items-center justify-center rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300">
+              <ShieldAlert className="size-3.5" />
+            </div>
+            <span className="text-xs font-medium text-foreground">Bob</span>
+            <span className="text-[11px] text-amber-300/80">· 架构与 QA</span>
+          </>
+        ) : isEmma ? (
           <>
             <div className="flex size-6 items-center justify-center rounded-full bg-violet-500/20 border border-violet-500/40 text-violet-300">
               <ClipboardList className="size-3.5" />
@@ -196,8 +229,8 @@ export function MessageItem({
         )}
       </div>
 
-      {/* Emma 的引导说明（纯文本，不用代码工作流折叠壳） */}
-      {isEmma && groups.length > 0 && (
+      {/* Emma / Bob 的引导说明 */}
+      {(isEmma || isBob) && groups.length > 0 && (
         <div className="space-y-2 text-xs leading-relaxed text-neutral-300">
           {groups.map((g) =>
             g.kind === "text" ? (
@@ -223,8 +256,19 @@ export function MessageItem({
         />
       )}
 
+      {/* Bob 代码审查报告卡片 */}
+      {reviewData && (
+        <ReviewCard
+          report={reviewData}
+          isStreaming={isReviewStreaming}
+          canFix={isLastAssistant && !isBusy}
+          onOpenFile={onOpenFile}
+          onFixIssues={(issues) => onFixReviewIssues?.(issues)}
+        />
+      )}
+
       {/* Alex 可折叠工作流程时间线 */}
-      {!isEmma && groups.length > 0 && (
+      {!isEmma && !isBob && groups.length > 0 && (
         <div className="rounded-xl border border-border/80 bg-card/40 overflow-hidden">
           <button
             type="button"

@@ -16,6 +16,7 @@ import {
   Radio,
   RotateCcw,
   Share2,
+  ShieldAlert,
   Sparkles,
   Square,
   UploadCloud,
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Project, ProjectMode, Version } from "@/server/db/schema";
+import type { ReviewIssue } from "@/server/agents/prompts";
 import type { ProjectFiles } from "@/lib/starter-files";
 import { renameProject } from "@/server/actions/projects";
 import { listVersions, restoreVersion } from "@/server/actions/versions";
@@ -44,6 +46,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+type ChatMode = ProjectMode | "review";
+
 interface WorkspaceClientProps {
   project: Project;
   initialMessages: UIMessage[];
@@ -61,7 +65,7 @@ export function WorkspaceClient({
 }: WorkspaceClientProps) {
   const [title, setTitle] = useState(project.title);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
-  const [mode, setMode] = useState<ProjectMode>(project.mode);
+  const [mode, setMode] = useState<ChatMode>(project.mode);
   const [input, setInput] = useState("");
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -110,7 +114,7 @@ export function WorkspaceClient({
     initWorkspace(initialFiles);
   }, [project.id, initWorkspace, initialFiles]);
 
-  const modeRef = useRef<ProjectMode>(mode);
+  const modeRef = useRef<ChatMode>(mode);
   modeRef.current = mode;
 
   const transport = useMemo(
@@ -305,7 +309,7 @@ export function WorkspaceClient({
     }
   }, [messages.length, status]);
 
-  const handleSend = (overrideText?: string, overrideMode?: ProjectMode) => {
+  const handleSend = (overrideText?: string, overrideMode?: ChatMode) => {
     const text = (overrideText ?? input).trim();
     if (!text) return;
     if (isBusy) {
@@ -322,6 +326,30 @@ export function WorkspaceClient({
     setPreviewingVersion(null);
     resetModifiedPaths();
     sendMessage({ text });
+  };
+
+  const handleTriggerBobReview = () => {
+    if (isBusy) {
+      toast.info("请等待当前生成完成后再启动 Bob 代码审查");
+      return;
+    }
+    handleSend(
+      "请 Bob 全面审查当前项目的所有源码，排查运行时隐患、交互边界问题和可改进点，并输出结构化审查报告。",
+      "review"
+    );
+  };
+
+  const handleFixReviewIssues = (issues: ReviewIssue[]) => {
+    const listText = issues
+      .map(
+        (item, idx) =>
+          `${idx + 1}. [${item.severity}] ${item.title}（${item.file}）：${item.suggestion}`
+      )
+      .join("\n");
+    handleSend(
+      `请 Alex 根据 Bob 的代码审查意见修复以下问题，并保持其他功能正常：\n${listText}`,
+      "build"
+    );
   };
 
   const handleApprovePlan = (excludedFeatures: string[]) => {
@@ -412,15 +440,16 @@ export function WorkspaceClient({
   }, [versionsList]);
 
   const activeAgentLabel = useMemo(() => {
+    if (mode === "review") return "Bob 正在审查代码与排查隐患…";
+    if (mode === "plan") return "Emma 正在规划方案…";
     const lastAssistant = [...messages]
       .reverse()
       .find((m) => m.role === "assistant");
     const meta = (lastAssistant?.metadata as Record<string, unknown> | undefined) ?? {};
-    if (meta.agent === "emma" || (mode === "plan" && !isBusy)) {
-      return "Emma 正在规划方案…";
-    }
+    if (meta.agent === "bob") return "Bob 正在审查代码…";
+    if (meta.agent === "emma") return "Emma 正在规划方案…";
     return "Alex 正在工作…";
-  }, [messages, mode, isBusy]);
+  }, [messages, mode]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
@@ -527,6 +556,18 @@ export function WorkspaceClient({
           <Button
             variant="ghost"
             size="xs"
+            disabled={isBusy}
+            onClick={handleTriggerBobReview}
+            className="text-xs text-amber-300 hover:text-amber-200 hover:bg-amber-500/10"
+            title="让 Bob（架构师与 QA）全面审查当前项目源码并生成可勾选的修复清单"
+          >
+            <ShieldAlert className="size-3.5" />
+            <span className="hidden sm:inline">Bob 审查</span>
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="xs"
             onClick={() => setPublishOpen(true)}
             className="text-xs text-muted-foreground"
           >
@@ -617,6 +658,7 @@ export function WorkspaceClient({
                     onRestoreVersion={handleRestoreVersion}
                     onApprovePlan={handleApprovePlan}
                     onRequestPlanRevision={handleRequestPlanRevision}
+                    onFixReviewIssues={handleFixReviewIssues}
                   />
                 );
               })
@@ -662,6 +704,8 @@ export function WorkspaceClient({
                 placeholder={
                   isBusy
                     ? "按 Enter 将下一条指令加入队列…"
+                    : mode === "review"
+                    ? "输入重点关注的审查方向，Bob 会分析当前源码并出具质量报告…"
                     : mode === "plan"
                     ? "描述你的需求或对计划的调整，Emma 会先输出结构化方案…"
                     : "继续描述修改意见，例如：把主题改成深色模式…"
@@ -677,10 +721,15 @@ export function WorkspaceClient({
                         <Wand2 className="size-3 text-indigo-400" />
                         构建
                       </>
-                    ) : (
+                    ) : mode === "plan" ? (
                       <>
                         <ClipboardList className="size-3 text-violet-400" />
                         计划
+                      </>
+                    ) : (
+                      <>
+                        <ShieldAlert className="size-3 text-amber-400" />
+                        审查
                       </>
                     )}
                     <ChevronDown className="size-3 text-muted-foreground" />
@@ -690,7 +739,7 @@ export function WorkspaceClient({
                       onClick={() => setMode("build")}
                       className="flex flex-col items-start gap-0.5 py-2"
                     >
-                      <span className="text-xs font-medium">构建模式</span>
+                      <span className="text-xs font-medium">构建模式（Alex）</span>
                       <span className="text-[11px] text-muted-foreground">
                         Alex 直接修改代码并刷新预览
                       </span>
@@ -700,13 +749,27 @@ export function WorkspaceClient({
                       className="flex flex-col items-start gap-0.5 py-2"
                     >
                       <div className="flex items-center gap-1.5 text-xs font-medium">
-                        计划模式
+                        计划模式（Emma）
                         <Badge className="h-4 px-1 text-[10px] bg-violet-500/20 text-violet-300 border-0">
-                          新
+                          规划
                         </Badge>
                       </div>
                       <span className="text-[11px] text-muted-foreground">
                         Emma 先规划，你确认后 Alex 再构建
+                      </span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setMode("review")}
+                      className="flex flex-col items-start gap-0.5 py-2"
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-medium">
+                        审查模式（Bob）
+                        <Badge className="h-4 px-1 text-[10px] bg-amber-500/20 text-amber-300 border-0">
+                          QA
+                        </Badge>
+                      </div>
+                      <span className="text-[11px] text-muted-foreground">
+                        Bob 审查代码与风险，勾选问题一键修复
                       </span>
                     </DropdownMenuItem>
                   </DropdownMenuContent>

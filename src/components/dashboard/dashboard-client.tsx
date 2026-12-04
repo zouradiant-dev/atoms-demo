@@ -248,7 +248,7 @@ export function DashboardClient({
               你想创造什么？
             </h1>
             <p className="text-sm text-muted-foreground max-w-lg mx-auto">
-              用一句话描述你的想法，由 Alex（工程师）与 Emma（产品经理）为你规划、编写并实时渲染可运行的应用。
+              用一句话描述你的想法，由 Emma（产品经理）、Alex（工程师）与 Bob（架构与 QA）协作规划、构建并审查可运行的应用。
             </p>
           </section>
 
