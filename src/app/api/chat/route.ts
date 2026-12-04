@@ -14,6 +14,7 @@ import { z } from "zod";
 import { getDb, isDatabaseConfigured } from "@/server/db";
 import { messages as messagesTable, projects, versions } from "@/server/db/schema";
 import { getVisitorId } from "@/server/auth/visitor";
+import { checkChatRateLimit } from "@/server/rate-limit";
 import { STARTER_FILES, type ProjectFiles } from "@/lib/starter-files";
 import {
   PLANNER_SYSTEM_PROMPT,
@@ -85,6 +86,29 @@ export async function POST(request: Request) {
   }
 
   const visitorId = await getVisitorId();
+
+  // 安全校验：消息长度上限 + 限流防刷
+  const lastUserText = getLastUserText(incomingMessages);
+  if (lastUserText.length > 4000) {
+    return NextResponse.json(
+      { error: "单条消息长度不能超过 4000 字，请精简后再试。" },
+      { status: 400 }
+    );
+  }
+
+  const forwarded = request.headers.get("x-forwarded-for");
+  const clientIp =
+    forwarded?.split(",")[0]?.trim() ||
+    request.headers.get("x-real-ip") ||
+    "unknown";
+  const rateLimit = await checkChatRateLimit(visitorId, clientIp);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: rateLimit.reason ?? "请求过于频繁，请稍后再试。" },
+      { status: 429 }
+    );
+  }
+
   const db = getDb();
 
   const [project] = await db
@@ -98,7 +122,6 @@ export async function POST(request: Request) {
   }
 
   // 判断当前走 Emma（计划模式）还是 Alex（构建模式）
-  const lastUserText = getLastUserText(incomingMessages);
   const isConfirmingPlan = lastUserText.startsWith("确认计划");
   const usePlanner = body.mode === "plan" && !isConfirmingPlan;
 

@@ -38,6 +38,12 @@ const statements = [
     "created_at" timestamp with time zone DEFAULT now() NOT NULL
   );`,
   `CREATE INDEX IF NOT EXISTS "versions_project_id_idx" ON "versions" ("project_id");`,
+  `ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "published_version_id" text;`,
+  `CREATE TABLE IF NOT EXISTS "usage_limits" (
+    "key" text PRIMARY KEY NOT NULL,
+    "count" integer DEFAULT 0 NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+  );`,
 ];
 
 for (const stmt of statements) {

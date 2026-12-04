@@ -12,6 +12,7 @@ import {
   Code2,
   Eye,
   History,
+  MessageSquare,
   Radio,
   RotateCcw,
   Share2,
@@ -19,6 +20,7 @@ import {
   Square,
   UploadCloud,
   Wand2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Project, ProjectMode, Version } from "@/server/db/schema";
@@ -32,6 +34,7 @@ import {
   extractToolPart,
 } from "@/components/workspace/message-item";
 import { VersionHistorySheet } from "@/components/workspace/version-history-sheet";
+import { PublishDialog } from "@/components/workspace/publish-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -70,6 +73,17 @@ export function WorkspaceClient({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [previewingVersion, setPreviewingVersion] = useState<Version | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+
+  // P7/P8：发布状态、消息排队、移动端视图切换
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishedSlug, setPublishedSlug] = useState<string | null>(
+    project.publishedSlug ?? null
+  );
+  const [publishedVersionId, setPublishedVersionId] = useState<string | null>(
+    project.publishedVersionId ?? null
+  );
+  const [queuedMessages, setQueuedMessages] = useState<string[]>([]);
+  const [mobilePane, setMobilePane] = useState<"chat" | "workspace">("chat");
 
   const {
     activeTab,
@@ -233,7 +247,7 @@ export function WorkspaceClient({
     setActiveTab,
   ]);
 
-  // 生成结束时切回预览、刷新并拉取新版本列表
+  // 生成结束时切回预览、刷新、同步版本列表，并消费排队消息
   useEffect(() => {
     const wasBusy =
       prevStatusRef.current === "submitted" ||
@@ -246,12 +260,23 @@ export function WorkspaceClient({
         setActiveTab("preview");
       }
       refreshPreview();
-      // 给后端 onFinish 一点落库缓冲，再同步版本列表
+      document.title = `✅ 已完成 · ${title}`;
       window.setTimeout(() => {
         void syncVersionsFromServer();
       }, 600);
     }
-  }, [status, clearStreaming, setActiveTab, refreshPreview, syncVersionsFromServer]);
+  }, [status, title, clearStreaming, setActiveTab, refreshPreview, syncVersionsFromServer]);
+
+  // 自动消费排队中的下一条消息
+  useEffect(() => {
+    if (status === "ready" && queuedMessages.length > 0) {
+      const [nextText, ...rest] = queuedMessages;
+      setQueuedMessages(rest);
+      setPreviewingVersion(null);
+      resetModifiedPaths();
+      sendMessage({ text: nextText });
+    }
+  }, [status, queuedMessages, resetModifiedPaths, sendMessage]);
 
   // 自动滚动聊天容器内部到底部
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
@@ -264,7 +289,13 @@ export function WorkspaceClient({
 
   const handleSend = (overrideText?: string, overrideMode?: ProjectMode) => {
     const text = (overrideText ?? input).trim();
-    if (!text || isBusy) return;
+    if (!text) return;
+    if (isBusy) {
+      if (!overrideText) setInput("");
+      setQueuedMessages((prev) => [...prev, text]);
+      toast.info("已加入待发送队列，当前轮次完成后自动执行");
+      return;
+    }
     if (overrideMode) {
       setMode(overrideMode);
       modeRef.current = overrideMode;
@@ -478,7 +509,7 @@ export function WorkspaceClient({
           <Button
             variant="ghost"
             size="xs"
-            onClick={() => toast.info("分享功能将在 P8 阶段上线")}
+            onClick={() => setPublishOpen(true)}
             className="text-xs text-muted-foreground"
           >
             <Share2 className="size-3.5" />
@@ -486,19 +517,54 @@ export function WorkspaceClient({
           </Button>
           <Button
             size="xs"
-            onClick={() => toast.info("发布功能将在 P8 阶段上线")}
+            onClick={() => setPublishOpen(true)}
             className="bg-indigo-600 text-white hover:bg-indigo-500 text-xs"
           >
             <UploadCloud className="size-3.5" />
-            发布
+            {publishedSlug ? "已发布" : "发布"}
+            {publishedSlug && (
+              <span className="size-1.5 rounded-full bg-emerald-300" />
+            )}
           </Button>
         </div>
       </header>
 
+      {/* 移动端视图切换条（窄屏显示） */}
+      <div className="flex md:hidden shrink-0 border-b border-border bg-sidebar/60 p-1.5 gap-1">
+        <button
+          type="button"
+          onClick={() => setMobilePane("chat")}
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors ${
+            mobilePane === "chat"
+              ? "bg-muted text-foreground"
+              : "text-muted-foreground"
+          }`}
+        >
+          <MessageSquare className="size-3.5" />
+          对话
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane("workspace")}
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors ${
+            mobilePane === "workspace"
+              ? "bg-muted text-foreground"
+              : "text-muted-foreground"
+          }`}
+        >
+          <Eye className="size-3.5" />
+          预览 / 代码
+        </button>
+      </div>
+
       {/* 主体左右分栏 */}
       <div className="flex flex-1 min-h-0">
         {/* 左侧对话区 */}
-        <section className="flex w-full md:w-[420px] shrink-0 min-h-0 flex-col border-r border-border bg-background overflow-hidden">
+        <section
+          className={`${
+            mobilePane === "chat" ? "flex" : "hidden"
+          } md:flex w-full md:w-[420px] shrink-0 min-h-0 flex-col border-r border-border bg-background overflow-hidden`}
+        >
           <div
             ref={messagesContainerRef}
             className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-5"
@@ -547,7 +613,23 @@ export function WorkspaceClient({
           </div>
 
           {/* 底部输入框 */}
-          <div className="shrink-0 border-t border-border p-3 bg-sidebar/40">
+          <div className="shrink-0 border-t border-border p-3 bg-sidebar/40 space-y-2">
+            {queuedMessages.length > 0 && (
+              <div className="flex items-center justify-between rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1.5 text-[11px] text-indigo-200">
+                <span className="truncate">
+                  已排队 {queuedMessages.length} 条（下一条：{queuedMessages[0]}）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setQueuedMessages([])}
+                  className="ml-2 shrink-0 text-indigo-300 hover:text-white"
+                  title="清空队列"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            )}
+
             <div className="rounded-xl border border-border bg-card/90 focus-within:border-indigo-500/50 transition-colors">
               <textarea
                 ref={inputRef}
@@ -561,13 +643,12 @@ export function WorkspaceClient({
                 }}
                 placeholder={
                   isBusy
-                    ? "智能体正在工作中…"
+                    ? "按 Enter 将下一条指令加入队列…"
                     : mode === "plan"
                     ? "描述你的需求或对计划的调整，Emma 会先输出结构化方案…"
                     : "继续描述修改意见，例如：把主题改成深色模式…"
                 }
                 rows={3}
-                disabled={isBusy}
                 className="w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-xs text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
               />
               <div className="flex items-center justify-between px-2.5 pb-2 pt-1">
@@ -639,7 +720,11 @@ export function WorkspaceClient({
         </section>
 
         {/* 右侧 Sandpack 预览 + 代码区 */}
-        <section className="hidden md:flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden">
+        <section
+          className={`${
+            mobilePane === "workspace" ? "flex" : "hidden"
+          } md:flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden`}
+        >
           {/* 历史版本预览横幅 */}
           {previewingVersion && (
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-200">
@@ -674,6 +759,8 @@ export function WorkspaceClient({
 
           <div className="flex-1 min-h-0">
             <SandpackPanel
+              publishedSlug={publishedSlug}
+              onOpenPublish={() => setPublishOpen(true)}
               onFixError={(errText) =>
                 handleSend(
                   `预览运行出错，请检查导出/导入和代码逻辑并修复以下报错：\n\`\`\`\n${errText.slice(
@@ -698,6 +785,23 @@ export function WorkspaceClient({
         restoringId={restoringId}
         onPreview={handlePreviewVersion}
         onRestore={handleRestoreVersion}
+      />
+
+      {/* P8 发布与分享弹窗 */}
+      <PublishDialog
+        open={publishOpen}
+        onOpenChange={setPublishOpen}
+        projectId={project.id}
+        publishedSlug={publishedSlug}
+        publishedVersionId={publishedVersionId}
+        currentVersionId={currentVersionId}
+        currentVersionNumber={
+          versionsList.find((v) => v.id === currentVersionId)?.number ?? 0
+        }
+        onUpdated={(slug, verId) => {
+          setPublishedSlug(slug);
+          setPublishedVersionId(verId);
+        }}
       />
     </div>
   );

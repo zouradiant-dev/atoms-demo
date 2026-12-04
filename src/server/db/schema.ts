@@ -19,6 +19,7 @@ export const projects = pgTable(
     mode: text("mode").$type<ProjectMode>().notNull().default("build"),
     currentVersionId: text("current_version_id"),
     publishedSlug: text("published_slug").unique(),
+    publishedVersionId: text("published_version_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -55,6 +56,12 @@ export const versions = pgTable(
   },
   (table) => [index("versions_project_id_idx").on(table.projectId)]
 );
+
+export const usageLimits = pgTable("usage_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 export type Project = typeof projects.$inferSelect;
 export type Message = typeof messages.$inferSelect;

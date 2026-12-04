@@ -210,8 +210,12 @@ function SandpackErrorOverlay({
 
 export function SandpackPanel({
   onFixError,
+  publishedSlug,
+  onOpenPublish,
 }: {
   onFixError?: (errorText: string) => void;
+  publishedSlug?: string | null;
+  onOpenPublish?: () => void;
 }) {
   const {
     files,
@@ -323,7 +327,14 @@ export function SandpackPanel({
           <Button
             variant="ghost"
             size="xs"
-            onClick={() => toast.info("发布公开链接将在 P8 阶段上线")}
+            onClick={() => {
+              if (publishedSlug) {
+                window.open(`/p/${publishedSlug}`, "_blank", "noopener,noreferrer");
+              } else if (onOpenPublish) {
+                toast.info("请先发布应用以获取公开访问链接");
+                onOpenPublish();
+              }
+            }}
             className="text-xs text-muted-foreground"
           >
             <ExternalLink className="size-3.5" />
