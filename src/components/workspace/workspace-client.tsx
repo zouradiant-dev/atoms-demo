@@ -140,15 +140,22 @@ export function WorkspaceClient({
     }
   }, [error]);
 
-  // 自动发送从首页带过来的 ?q= 初始需求（兼容 StrictMode 双挂载）
+  // 自动发送从首页带过来的初始需求（支持 sessionStorage 长上下文含附件文档 + URL ?q= 兼容 StrictMode）
   const autoSentRef = useRef(false);
   useEffect(() => {
-    if (!initialPrompt || autoSentRef.current || initialMessages.length > 0) {
+    if (autoSentRef.current || initialMessages.length > 0) {
       return;
     }
 
+    const pendingKey = `atoms_pending_prompt_${project.id}`;
+    const pendingFromStorage =
+      typeof window !== "undefined" ? sessionStorage.getItem(pendingKey) : null;
+    const effectivePrompt = pendingFromStorage || initialPrompt;
+    if (!effectivePrompt) return;
+
     const storageKey = `atoms_autosent_${project.id}`;
     if (typeof window !== "undefined" && sessionStorage.getItem(storageKey)) {
+      sessionStorage.removeItem(pendingKey);
       window.history.replaceState(null, "", `/project/${project.id}`);
       return;
     }
@@ -157,9 +164,10 @@ export function WorkspaceClient({
       if (autoSentRef.current) return;
       autoSentRef.current = true;
       sessionStorage.setItem(storageKey, "1");
+      sessionStorage.removeItem(pendingKey);
       window.history.replaceState(null, "", `/project/${project.id}`);
       resetModifiedPaths();
-      sendMessage({ text: initialPrompt });
+      sendMessage({ text: effectivePrompt });
     }, 50);
 
     return () => {

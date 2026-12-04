@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -10,14 +10,18 @@ import {
   Clock,
   Compass,
   ExternalLink,
+  FileText,
   FolderKanban,
   Loader2,
+  Palette,
+  Paperclip,
   Plus,
   Sparkles,
   Trash2,
   Wand2,
   ClipboardList,
   Database,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Project, ProjectMode } from "@/server/db/schema";
@@ -33,13 +37,26 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+
+interface AttachedDoc {
+  name: string;
+  content: string;
+  size: number;
+}
+
+const STYLE_CHIPS = [
+  { id: "dark-minimal", name: "暗黑极简", desc: "深灰黑底 + 靛蓝点缀" },
+  { id: "warm-paper", name: "暖米纸张", desc: "纸张质感 + 墨黑单色" },
+  { id: "emerald-glass", name: "翡翠清透", desc: "清新浅色 + 翡翠绿" },
+  { id: "cyber-neon", name: "赛博霓虹", desc: "暗紫玻璃 + 霓虹描边" },
+] as const;
+
+const MAX_DOC_BYTES = 20 * 1024;
+const MAX_DOC_CHARS = 2800;
 
 interface DashboardClientProps {
   initialProjects: Project[];
@@ -119,18 +136,67 @@ export function DashboardClient({
   );
   const [isCreating, startCreate] = useTransition();
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [attachedDoc, setAttachedDoc] = useState<AttachedDoc | null>(null);
+  const [selectedStyle, setSelectedStyle] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (file.size > MAX_DOC_BYTES) {
+      toast.error("单个参考文档不能超过 20KB，请精简后再上传");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = typeof reader.result === "string" ? reader.result : "";
+      if (!raw.trim()) {
+        toast.error("文件内容为空");
+        return;
+      }
+      const trimmed =
+        raw.length > MAX_DOC_CHARS
+          ? `${raw.slice(0, MAX_DOC_CHARS)}\n...(已截断超出部分)`
+          : raw;
+      setAttachedDoc({ name: file.name, content: trimmed, size: file.size });
+      toast.success(`已附加参考文档：${file.name}`);
+    };
+    reader.onerror = () => toast.error("读取文件失败");
+    reader.readAsText(file, "utf-8");
+  };
 
   const handleSubmit = () => {
     const trimmed = prompt.trim();
-    if (!trimmed || isCreating) return;
+    if ((!trimmed && !attachedDoc) || isCreating) return;
+
+    const baseText = trimmed || `请根据参考文档「${attachedDoc?.name}」构建对应的 Web 应用`;
+    const styleNote = selectedStyle
+      ? `\n\n视觉风格要求：采用「${selectedStyle}」风格进行设计。`
+      : "";
+    const docNote = attachedDoc
+      ? `\n\n参考文档（${attachedDoc.name}）：\n\`\`\`\n${attachedDoc.content}\n\`\`\``
+      : "";
+    const fullPrompt = `${baseText}${styleNote}${docNote}`.slice(0, 3900);
 
     startCreate(async () => {
-      const res = await createProject(trimmed, mode);
+      const res = await createProject(baseText, mode);
       if ("error" in res) {
         toast.error(res.error);
         return;
       }
-      router.push(`/project/${res.id}?q=${encodeURIComponent(trimmed)}`);
+      try {
+        sessionStorage.setItem(`atoms_pending_prompt_${res.id}`, fullPrompt);
+      } catch {
+        // 忽略存储异常，回退到 URL 传参
+      }
+      router.push(
+        attachedDoc
+          ? `/project/${res.id}?auto=1`
+          : `/project/${res.id}?q=${encodeURIComponent(fullPrompt)}`
+      );
     });
   };
 
@@ -188,6 +254,50 @@ export function DashboardClient({
 
           {/* 大圆角主输入框 */}
           <section className="rounded-2xl border border-border bg-card/90 shadow-2xl shadow-black/30 focus-within:border-indigo-500/50 transition-colors">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".md,.txt,.json,.csv,text/plain,text/markdown,application/json"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+
+            {(attachedDoc || selectedStyle) && (
+              <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+                {attachedDoc && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 py-1 text-xs text-indigo-200">
+                    <FileText className="size-3.5 text-indigo-400" />
+                    <span className="max-w-[180px] truncate">{attachedDoc.name}</span>
+                    <span className="text-[10px] text-indigo-300/70">
+                      {(attachedDoc.size / 1024).toFixed(1)}KB
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAttachedDoc(null)}
+                      className="ml-0.5 text-indigo-300 hover:text-white"
+                      aria-label="移除文档"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                )}
+                {selectedStyle && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/10 px-2.5 py-1 text-xs text-violet-200">
+                    <Palette className="size-3.5 text-violet-400" />
+                    <span>风格：{selectedStyle}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStyle(null)}
+                      className="ml-0.5 text-violet-300 hover:text-white"
+                      aria-label="移除风格"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                )}
+              </div>
+            )}
+
             <textarea
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
@@ -208,17 +318,65 @@ export function DashboardClient({
             />
 
             <div className="flex items-center justify-between px-3.5 pb-3 pt-1">
-              {/* 左下角 + 占位 */}
+              {/* 左下角 + 真实快捷菜单（上传参考文档 / 视觉风格 / 切换计划模式） */}
               <div className="flex items-center gap-1.5">
-                <Tooltip>
-                  <TooltipTrigger
-                    className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                    aria-label="更多选项"
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors outline-none"
+                    aria-label="更多构建选项"
                   >
                     <Plus className="size-4" />
-                  </TooltipTrigger>
-                  <TooltipContent>附件与连接器（即将支持）</TooltipContent>
-                </Tooltip>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-60">
+                    <DropdownMenuItem
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex items-center gap-2 py-2"
+                    >
+                      <Paperclip className="size-3.5 text-indigo-400" />
+                      <div className="flex flex-col">
+                        <span className="text-xs font-medium">上传参考文档</span>
+                        <span className="text-[10px] text-muted-foreground">
+                          支持 .md / .txt / .json / .csv（≤20KB）
+                        </span>
+                      </div>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() =>
+                        setMode((m) => (m === "plan" ? "build" : "plan"))
+                      }
+                      className="flex items-center gap-2 py-2"
+                    >
+                      <ClipboardList className="size-3.5 text-violet-400" />
+                      <div className="flex flex-col">
+                        <span className="text-xs font-medium">
+                          {mode === "plan" ? "切回构建模式" : "开启计划模式（Emma）"}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground">
+                          先输出可勾选的产品方案再编码
+                        </span>
+                      </div>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel className="text-[10px] text-muted-foreground font-normal">
+                      预设视觉风格
+                    </DropdownMenuLabel>
+                    {STYLE_CHIPS.map((s) => (
+                      <DropdownMenuItem
+                        key={s.id}
+                        onClick={() => setSelectedStyle(s.name)}
+                        className="flex items-center justify-between py-1.5 text-xs"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <Palette className="size-3 text-muted-foreground" />
+                          {s.name}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground">
+                          {s.desc}
+                        </span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
 
               {/* 右下角模式切换 + 发送按钮 */}
@@ -272,7 +430,7 @@ export function DashboardClient({
                 <Button
                   size="icon"
                   onClick={handleSubmit}
-                  disabled={!prompt.trim() || isCreating}
+                  disabled={(!prompt.trim() && !attachedDoc) || isCreating}
                   className="size-8 rounded-lg bg-foreground text-background hover:bg-foreground/90"
                   aria-label="发送"
                 >
