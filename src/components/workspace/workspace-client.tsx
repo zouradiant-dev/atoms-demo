@@ -209,7 +209,8 @@ export function WorkspaceClient({
         if (
           (tool.state === "input-streaming" ||
             tool.state === "input-available") &&
-          path
+          path &&
+          content.length > 0
         ) {
           setPreviewingVersion(null);
           upsertStreamingFile(path, content);

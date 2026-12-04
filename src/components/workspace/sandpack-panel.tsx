@@ -343,7 +343,7 @@ export function SandpackPanel({
         </div>
 
         {/* Sandpack 容器 */}
-        <div className="relative flex-1 min-h-0 overflow-hidden bg-neutral-950 flex justify-center">
+        <div className="relative z-0 isolate flex-1 min-h-0 overflow-hidden bg-neutral-950 flex justify-center">
           <div
             className={`h-full transition-all duration-200 ${
               deviceMode === "mobile"

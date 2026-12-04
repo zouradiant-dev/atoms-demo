@@ -120,8 +120,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     }),
 
   clearStreaming: () =>
-    set((state) => ({
-      files: { ...state.files, ...state.streamingFiles },
+    set(() => ({
       streamingFiles: {},
     })),
 

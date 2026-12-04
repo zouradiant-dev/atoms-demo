@@ -42,7 +42,7 @@ export function PublicAppRunner({ title, files }: PublicAppRunnerProps) {
       <Link
         href="/"
         title={`「${title}」由 Atoms Demo 构建，点击免费体验`}
-        className="fixed bottom-3 right-3 z-30 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-neutral-900/90 backdrop-blur px-3 py-1.5 text-[11px] font-medium text-neutral-200 shadow-lg hover:border-indigo-400/50 hover:text-white transition-colors"
+        className="fixed bottom-3 right-3 z-[9999] inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-neutral-900/90 backdrop-blur px-3 py-1.5 text-[11px] font-medium text-neutral-200 shadow-lg hover:border-indigo-400/50 hover:text-white transition-colors"
       >
         <Sparkles className="size-3 text-indigo-400" />
         Built with Atoms Demo
