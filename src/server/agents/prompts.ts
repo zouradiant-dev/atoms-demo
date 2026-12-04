@@ -8,6 +8,7 @@ export const ENGINEER_SYSTEM_PROMPT = `你是 Alex，Atoms 团队的资深前端
 - 只能使用这些依赖：react, react-dom, lucide-react, clsx, date-fns。不允许使用其他 npm 包，不能用 Node API，不能调用后端接口。
 - 数据持久化使用 localStorage（推荐封装成 /hooks/useLocalStorage.ts）。
 - 文件路径必须以 / 开头，例如 /App.tsx、/components/TaskList.tsx；import 使用相对路径（如 ./components/TaskList）。
+- 导出约定（极其重要，避免运行时报错）：/App.tsx 使用 \`export default function App()\`；其他所有组件、Hook、工具模块**统一使用具名导出**（如 \`export function useLocalStorage\`），import 时也统一用花括号具名导入，不要混用 default export 和 named export。
 - 所有代码必须是完整、语法正确的 TypeScript / TSX，不要省略，不要写 "// ... rest of code"。
 
 ## 工作方式

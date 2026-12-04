@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import {
@@ -52,7 +51,6 @@ export function WorkspaceClient({
   initialFiles,
   initialPrompt,
 }: WorkspaceClientProps) {
-  const router = useRouter();
   const [title, setTitle] = useState(project.title);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [mode, setMode] = useState<ProjectMode>(project.mode);
@@ -110,7 +108,7 @@ export function WorkspaceClient({
     }
   }, [error]);
 
-  // 自动发送从首页带过来的 ?q= 初始需求
+  // 自动发送从首页带过来的 ?q= 初始需求（用 history.replaceState 静默清 URL，避免触发 Next.js 路由重载中断请求）
   const autoSentRef = useRef(false);
   useEffect(() => {
     if (
@@ -119,15 +117,14 @@ export function WorkspaceClient({
       initialMessages.length === 0
     ) {
       autoSentRef.current = true;
+      window.history.replaceState(null, "", `/project/${project.id}`);
       resetModifiedPaths();
       sendMessage({ text: initialPrompt });
-      router.replace(`/project/${project.id}`, { scroll: false });
     }
   }, [
     initialPrompt,
     initialMessages.length,
     project.id,
-    router,
     sendMessage,
     resetModifiedPaths,
   ]);
@@ -496,7 +493,13 @@ export function WorkspaceClient({
 
         {/* 右侧 Sandpack 预览 + 代码区 */}
         <section className="hidden md:flex flex-1 min-w-0 flex-col">
-          <SandpackPanel />
+          <SandpackPanel
+            onFixError={(errText) =>
+              handleSend(
+                `预览运行出错，请检查导出/导入和代码逻辑并修复以下报错：\n\`\`\`\n${errText.slice(0, 1200)}\n\`\`\``
+              )
+            }
+          />
         </section>
       </div>
     </div>

@@ -7,6 +7,7 @@ import {
   useSandpack,
 } from "@codesandbox/sandpack-react";
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronRight,
@@ -19,6 +20,7 @@ import {
   RefreshCw,
   Smartphone,
   Sparkles,
+  Wrench,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkspaceStore } from "@/store/workspace-store";
@@ -174,7 +176,70 @@ function FileTreeItem({
   );
 }
 
-export function SandpackPanel() {
+/** 捕获 Sandpack 运行时或编译错误，并在右下角提供“让 Alex 修复”入口 */
+function SandpackErrorOverlay({
+  onFixError,
+  disabled,
+}: {
+  onFixError?: (errorText: string) => void;
+  disabled?: boolean;
+}) {
+  const { sandpack, listen } = useSandpack();
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = listen((msg) => {
+      if (msg.type === "action" && msg.action === "show-error") {
+        const title = "title" in msg && typeof msg.title === "string" ? msg.title : "";
+        const message = "message" in msg && typeof msg.message === "string" ? msg.message : "";
+        const path = "path" in msg && typeof msg.path === "string" ? msg.path : "";
+        const line = "line" in msg && typeof msg.line === "number" ? `:${msg.line}` : "";
+        const formatted = [path ? `${path}${line}` : "", title, message]
+          .filter(Boolean)
+          .join(" — ");
+        if (formatted) setRuntimeError(formatted);
+      } else if (msg.type === "done" || msg.type === "success") {
+        setRuntimeError(null);
+      }
+    });
+    return () => unsubscribe();
+  }, [listen]);
+
+  const errorText = sandpack.error?.message || runtimeError;
+  if (!errorText || disabled) return null;
+
+  return (
+    <div className="absolute bottom-4 right-4 z-20 max-w-md rounded-xl border border-destructive/40 bg-background/95 backdrop-blur p-3 shadow-2xl space-y-2">
+      <div className="flex items-start gap-2 text-xs text-destructive">
+        <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+        <div className="min-w-0 flex-1">
+          <p className="font-medium">预览运行出错</p>
+          <p className="mt-0.5 font-mono text-[11px] text-destructive/90 line-clamp-3 break-all">
+            {errorText}
+          </p>
+        </div>
+      </div>
+      {onFixError && (
+        <div className="flex justify-end">
+          <Button
+            size="xs"
+            onClick={() => onFixError(errorText)}
+            className="bg-indigo-600 text-white hover:bg-indigo-500 text-xs"
+          >
+            <Wrench className="size-3" />
+            让 Alex 修复
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SandpackPanel({
+  onFixError,
+}: {
+  onFixError?: (errorText: string) => void;
+}) {
   const {
     files,
     streamingFiles,
@@ -326,6 +391,10 @@ export function SandpackPanel() {
                 showOpenInCodeSandbox={false}
                 showRefreshButton={false}
                 className="!h-full !w-full"
+              />
+              <SandpackErrorOverlay
+                onFixError={onFixError}
+                disabled={isGenerating}
               />
             </SandpackProvider>
           </div>
