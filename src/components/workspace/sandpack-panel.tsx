@@ -19,7 +19,9 @@ import {
   FolderOpen,
   Loader2,
   Monitor,
+  Palette,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Wrench,
@@ -152,16 +154,74 @@ function FileTreeItem({
   );
 }
 
-/** 捕获 Sandpack 运行时或编译错误，并在右下角提供“让 Alex 修复”入口 */
+export interface ThemePreset {
+  id: string;
+  name: string;
+  swatch: string;
+  description: string;
+  prompt: string;
+}
+
+const THEME_PRESETS: ThemePreset[] = [
+  {
+    id: "dark-minimal",
+    name: "暗黑极简",
+    swatch: "from-neutral-900 to-indigo-600",
+    description: "深邃黑灰底 + 靛蓝强调",
+    prompt:
+      "请保持所有现有功能与交互逻辑不变，将整个应用的视觉主题重设为「暗黑极简」风格：深灰黑背景（#0a0a0c）、克制的细边框卡片、高对比度浅色文字与靛蓝主按钮。",
+  },
+  {
+    id: "warm-paper",
+    name: "暖米纸张",
+    swatch: "from-[#f6f1e7] to-[#2c2824]",
+    description: "纸张质感 + 墨黑单色排版",
+    prompt:
+      "请保持所有现有功能与交互逻辑不变，将整个应用的视觉主题重设为「暖米纸张」编辑杂志风格：暖米白背景（#f6f1e7）、墨黑主文字（#1c1917）、细实线分割、克制小圆角与高雅排版层次。",
+  },
+  {
+    id: "emerald-glass",
+    name: "翡翠清透",
+    swatch: "from-emerald-50 to-emerald-500",
+    description: "明亮清透 + 翡翠绿点缀",
+    prompt:
+      "请保持所有现有功能与交互逻辑不变，将整个应用的视觉主题重设为「翡翠清透」现代浅色风格：极浅灰白底色、通透白卡片配柔和阴影、翡翠绿（emerald）主色与清新的标签徽章。",
+  },
+  {
+    id: "cyber-neon",
+    name: "赛博霓虹",
+    swatch: "from-fuchsia-600 to-cyan-400",
+    description: "暗紫霓虹 + 发光描边",
+    prompt:
+      "请保持所有现有功能与交互逻辑不变，将整个应用的视觉主题重设为「赛博霓虹」风格：深暗紫黑底色、半透明暗玻璃卡片、青色与洋红渐变高亮边框、等宽数字排版与微发光按钮反馈。",
+  },
+  {
+    id: "ocean-aurora",
+    name: "海洋极光",
+    swatch: "from-slate-900 to-sky-400",
+    description: "深海蓝调 + 极光渐变",
+    prompt:
+      "请保持所有现有功能与交互逻辑不变，将整个应用的视觉主题重设为「海洋极光」风格：深海蓝灰背景搭配柔和天蓝/青色渐变光晕、圆润毛玻璃卡片与清晰的信息层级。",
+  },
+];
+
+/** 捕获 Sandpack 运行时或编译错误，并在右下角提供“让 Alex 修复”入口，同时支持自动修复闭环 */
 function SandpackErrorOverlay({
   onFixError,
   disabled,
+  autoFixEnabled,
+  autoFixSignal,
+  onAutoFixTriggered,
 }: {
-  onFixError?: (errorText: string) => void;
+  onFixError?: (errorText: string, isAuto?: boolean) => void;
   disabled?: boolean;
+  autoFixEnabled?: boolean;
+  autoFixSignal?: number;
+  onAutoFixTriggered?: () => void;
 }) {
   const { sandpack, listen } = useSandpack();
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const autoFixedForSignalRef = useRef<number>(-1);
 
   useEffect(() => {
     const unsubscribe = listen((msg) => {
@@ -182,10 +242,42 @@ function SandpackErrorOverlay({
   }, [listen]);
 
   const errorText = sandpack.error?.message || runtimeError;
+
+  // 自动修复闭环：开启后，每轮生成结束最多自动回传修复 1 次（防止死循环）
+  useEffect(() => {
+    if (
+      !autoFixEnabled ||
+      disabled ||
+      !errorText ||
+      !onFixError ||
+      !autoFixSignal ||
+      autoFixSignal <= 0 ||
+      autoFixedForSignalRef.current === autoFixSignal
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (autoFixedForSignalRef.current === autoFixSignal) return;
+      autoFixedForSignalRef.current = autoFixSignal;
+      onAutoFixTriggered?.();
+      onFixError(errorText, true);
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    autoFixEnabled,
+    disabled,
+    errorText,
+    onFixError,
+    autoFixSignal,
+    onAutoFixTriggered,
+  ]);
+
   if (!errorText || disabled) return null;
 
   return (
-    <div className="absolute bottom-4 right-4 z-20 max-w-md rounded-xl border border-destructive/40 bg-background/95 backdrop-blur p-3 shadow-2xl space-y-2">
+    <div className="absolute bottom-14 right-4 z-20 max-w-md rounded-xl border border-destructive/40 bg-background/95 backdrop-blur p-3 shadow-2xl space-y-2">
       <div className="flex items-start gap-2 text-xs text-destructive">
         <AlertTriangle className="size-4 shrink-0 mt-0.5" />
         <div className="min-w-0 flex-1">
@@ -196,10 +288,13 @@ function SandpackErrorOverlay({
         </div>
       </div>
       {onFixError && (
-        <div className="flex justify-end">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] text-muted-foreground">
+            {autoFixEnabled ? "已开启自动修复（每轮最多 1 次）" : "可点击一键修复"}
+          </span>
           <Button
             size="xs"
-            onClick={() => onFixError(errorText)}
+            onClick={() => onFixError(errorText, false)}
             className="bg-indigo-600 text-white hover:bg-indigo-500 text-xs"
           >
             <Wrench className="size-3" />
@@ -214,11 +309,19 @@ function SandpackErrorOverlay({
 export function SandpackPanel({
   projectTitle,
   onFixError,
+  onApplyTheme,
+  autoFixEnabled,
+  onToggleAutoFix,
+  autoFixSignal,
   publishedSlug,
   onOpenPublish,
 }: {
   projectTitle?: string;
-  onFixError?: (errorText: string) => void;
+  onFixError?: (errorText: string, isAuto?: boolean) => void;
+  onApplyTheme?: (preset: ThemePreset) => void;
+  autoFixEnabled?: boolean;
+  onToggleAutoFix?: () => void;
+  autoFixSignal?: number;
   publishedSlug?: string | null;
   onOpenPublish?: () => void;
 }) {
@@ -238,6 +341,7 @@ export function SandpackPanel({
 
   const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
   const codeContainerRef = useRef<HTMLDivElement | null>(null);
 
   const displayFiles = useMemo(
@@ -344,22 +448,40 @@ export function SandpackPanel({
             </span>
           </div>
 
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => {
-              if (publishedSlug) {
-                window.open(`/p/${publishedSlug}`, "_blank", "noopener,noreferrer");
-              } else if (onOpenPublish) {
-                toast.info("请先发布应用以获取公开访问链接");
-                onOpenPublish();
-              }
-            }}
-            className="text-xs text-muted-foreground"
-          >
-            <ExternalLink className="size-3.5" />
-            新标签页
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {onToggleAutoFix && (
+              <button
+                type="button"
+                onClick={onToggleAutoFix}
+                title="开启后，生成结束如捕获到运行时报错将自动回传 Alex 修复一次"
+                className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                  autoFixEnabled
+                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                    : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <ShieldCheck className="size-3" />
+                自动修复
+              </button>
+            )}
+
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                if (publishedSlug) {
+                  window.open(`/p/${publishedSlug}`, "_blank", "noopener,noreferrer");
+                } else if (onOpenPublish) {
+                  toast.info("请先发布应用以获取公开访问链接");
+                  onOpenPublish();
+                }
+              }}
+              className="text-xs text-muted-foreground"
+            >
+              <ExternalLink className="size-3.5" />
+              新标签页
+            </Button>
+          </div>
         </div>
 
         {/* Sandpack 容器 */}
@@ -403,16 +525,66 @@ export function SandpackPanel({
                 <SandpackErrorOverlay
                   onFixError={onFixError}
                   disabled={isGenerating}
+                  autoFixEnabled={autoFixEnabled}
+                  autoFixSignal={autoFixSignal}
+                  onAutoFixTriggered={() =>
+                    toast.info("检测到预览报错，已自动交由 Alex 修复…")
+                  }
                 />
               </SandpackProvider>
             )}
           </div>
 
-          {isGenerating && (
+          {isGenerating ? (
             <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border border-indigo-500/40 bg-background/90 backdrop-blur px-3.5 py-1.5 text-xs text-indigo-200 shadow-lg">
               <Sparkles className="size-3.5 text-indigo-400 animate-pulse" />
               Alex 正在更新代码，完成后将自动刷新预览…
             </div>
+          ) : (
+            onApplyTheme &&
+            Object.keys(sandpackFiles).length > 0 && (
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2">
+                {themeOpen && (
+                  <div className="w-72 rounded-xl border border-border bg-popover/95 backdrop-blur p-2 shadow-2xl space-y-1">
+                    <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                      一键切换视觉主题（由 Alex 定向重绘）
+                    </div>
+                    {THEME_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setThemeOpen(false);
+                          onApplyTheme(preset);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-muted transition-colors"
+                      >
+                        <span
+                          className={`size-5 shrink-0 rounded-md bg-gradient-to-br ${preset.swatch} border border-white/15`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-medium text-foreground">
+                            {preset.name}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground truncate">
+                            {preset.description}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setThemeOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border/90 bg-background/90 backdrop-blur px-3.5 py-1.5 text-xs font-medium text-foreground shadow-lg hover:border-indigo-500/50 transition-colors"
+                >
+                  <Palette className="size-3.5 text-indigo-400" />
+                  设计主题
+                </button>
+              </div>
+            )
           )}
         </div>
       </div>

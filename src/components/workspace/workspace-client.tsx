@@ -84,6 +84,9 @@ export function WorkspaceClient({
   );
   const [queuedMessages, setQueuedMessages] = useState<string[]>([]);
   const [mobilePane, setMobilePane] = useState<"chat" | "workspace">("chat");
+  const [autoFixEnabled, setAutoFixEnabled] = useState(false);
+  const [autoFixSignal, setAutoFixSignal] = useState(0);
+  const lastTurnWasAutoFixRef = useRef(false);
 
   const {
     activeTab,
@@ -262,6 +265,12 @@ export function WorkspaceClient({
       }
       refreshPreview();
       document.title = `✅ 已完成 · ${title}`;
+      // 如果上一轮不是自动修复本身，则递增信号允许本轮触发最多 1 次自动修复
+      if (!lastTurnWasAutoFixRef.current) {
+        setAutoFixSignal((s) => s + 1);
+      } else {
+        lastTurnWasAutoFixRef.current = false;
+      }
       window.setTimeout(() => {
         void syncVersionsFromServer();
       }, 600);
@@ -763,15 +772,37 @@ export function WorkspaceClient({
               projectTitle={title}
               publishedSlug={publishedSlug}
               onOpenPublish={() => setPublishOpen(true)}
-              onFixError={(errText) =>
+              autoFixEnabled={autoFixEnabled}
+              onToggleAutoFix={() => {
+                setAutoFixEnabled((v) => {
+                  const next = !v;
+                  toast.info(
+                    next
+                      ? "已开启自动修复：生成出错时将自动交由 Alex 修复（每轮最多 1 次）"
+                      : "已关闭自动修复"
+                  );
+                  return next;
+                });
+              }}
+              autoFixSignal={autoFixSignal}
+              onApplyTheme={(preset) => {
+                toast.info(`已通知 Alex 切换为「${preset.name}」主题`);
+                handleSend(preset.prompt, "build");
+              }}
+              onFixError={(errText, isAuto) => {
+                if (isAuto) {
+                  lastTurnWasAutoFixRef.current = true;
+                }
                 handleSend(
-                  `预览运行出错，请检查导出/导入和代码逻辑并修复以下报错：\n\`\`\`\n${errText.slice(
+                  `${
+                    isAuto ? "【自动修复】" : ""
+                  }预览运行出错，请检查导出/导入和代码逻辑并修复以下报错：\n\`\`\`\n${errText.slice(
                     0,
                     1200
                   )}\n\`\`\``,
                   "build"
-                )
-              }
+                );
+              }}
             />
           </div>
         </section>
