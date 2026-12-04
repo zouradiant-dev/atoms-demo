@@ -25,7 +25,6 @@ import {
 import { toast } from "sonner";
 import { useWorkspaceStore } from "@/store/workspace-store";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 
 interface TreeNode {
   name: string;
@@ -229,7 +228,7 @@ export function SandpackPanel({
   } = useWorkspaceStore();
 
   const [copied, setCopied] = useState(false);
-  const codeEndRef = useRef<HTMLDivElement | null>(null);
+  const codeContainerRef = useRef<HTMLDivElement | null>(null);
 
   const displayFiles = useMemo(
     () => ({ ...files, ...streamingFiles }),
@@ -250,10 +249,10 @@ export function SandpackPanel({
   const currentCode = displayFiles[activeFile] ?? "";
   const isCurrentStreaming = streamingSet.has(activeFile);
 
-  // 流式写入当前文件时自动滚到底部
+  // 流式写入当前文件时仅滚动代码容器内部，避免 scrollIntoView 拉动整个视口
   useEffect(() => {
-    if (isCurrentStreaming && activeTab === "code") {
-      codeEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+    if (isCurrentStreaming && activeTab === "code" && codeContainerRef.current) {
+      codeContainerRef.current.scrollTop = codeContainerRef.current.scrollHeight;
     }
   }, [currentCode, isCurrentStreaming, activeTab]);
 
@@ -389,17 +388,17 @@ export function SandpackPanel({
 
       {/* 代码区：文件树 + 实时流式代码查看器 */}
       <div
-        className={`flex-1 flex min-h-0 ${
+        className={`flex-1 flex min-h-0 overflow-hidden ${
           activeTab === "code" ? "flex" : "hidden"
         }`}
       >
         {/* 左侧文件树 */}
-        <div className="w-56 shrink-0 border-r border-border bg-sidebar/60 flex flex-col">
+        <div className="w-56 shrink-0 min-h-0 border-r border-border bg-sidebar/60 flex flex-col overflow-hidden">
           <div className="h-10 shrink-0 border-b border-border px-3 flex items-center justify-between text-xs font-medium text-muted-foreground">
             <span>文件列表</span>
             <span className="text-[10px]">{Object.keys(displayFiles).length}</span>
           </div>
-          <ScrollArea className="flex-1 p-1.5">
+          <div className="flex-1 min-h-0 overflow-y-auto p-1.5">
             {tree.map((node) => (
               <FileTreeItem
                 key={node.path}
@@ -411,11 +410,11 @@ export function SandpackPanel({
                 onSelect={setActiveFile}
               />
             ))}
-          </ScrollArea>
+          </div>
         </div>
 
         {/* 右侧代码展示 */}
-        <div className="flex-1 min-w-0 flex flex-col bg-[#0d0f14]">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[#0d0f14]">
           <div className="h-10 shrink-0 border-b border-border px-3.5 flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-mono text-foreground truncate">
               <FileCode2 className="size-3.5 text-indigo-400 shrink-0" />
@@ -442,7 +441,10 @@ export function SandpackPanel({
             </Button>
           </div>
 
-          <ScrollArea className="flex-1">
+          <div
+            ref={codeContainerRef}
+            className="flex-1 min-h-0 overflow-y-auto"
+          >
             <div className="p-4 font-mono text-[12.5px] leading-6 text-neutral-200">
               {codeLines.map((line, idx) => (
                 <div key={idx} className="flex hover:bg-white/[0.03]">
@@ -457,9 +459,8 @@ export function SandpackPanel({
               {isCurrentStreaming && (
                 <span className="ml-10 inline-block h-4 w-2 bg-indigo-400 animate-pulse" />
               )}
-              <div ref={codeEndRef} />
             </div>
-          </ScrollArea>
+          </div>
         </div>
       </div>
     </div>

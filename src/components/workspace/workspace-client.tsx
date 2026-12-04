@@ -205,10 +205,13 @@ export function WorkspaceClient({
     }
   }, [status, clearStreaming, setActiveTab, refreshPreview]);
 
-  // 自动滚动聊天到底部
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  // 自动滚动聊天容器内部到底部（不触发外层窗口滚动）
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (messagesContainerRef.current) {
+      messagesContainerRef.current.scrollTop =
+        messagesContainerRef.current.scrollHeight;
+    }
   }, [messages.length, status]);
 
   const handleSend = (overrideText?: string) => {
@@ -367,8 +370,11 @@ export function WorkspaceClient({
       {/* 主体左右分栏 */}
       <div className="flex flex-1 min-h-0">
         {/* 左侧对话区 */}
-        <section className="flex w-full md:w-[420px] shrink-0 flex-col border-r border-border bg-background">
-          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+        <section className="flex w-full md:w-[420px] shrink-0 min-h-0 flex-col border-r border-border bg-background overflow-hidden">
+          <div
+            ref={messagesContainerRef}
+            className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-5"
+          >
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center px-6 space-y-2.5">
                 <div className="flex size-10 items-center justify-center rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300">
@@ -398,8 +404,6 @@ export function WorkspaceClient({
                 <span>Alex 正在工作…</span>
               </div>
             )}
-
-            <div ref={messagesEndRef} />
           </div>
 
           {/* 底部输入框 */}
