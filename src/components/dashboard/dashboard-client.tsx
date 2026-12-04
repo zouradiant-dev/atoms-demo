@@ -36,6 +36,7 @@ import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -357,24 +358,26 @@ export function DashboardClient({
                       </div>
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuLabel className="text-[10px] text-muted-foreground font-normal">
-                      预设视觉风格
-                    </DropdownMenuLabel>
-                    {STYLE_CHIPS.map((s) => (
-                      <DropdownMenuItem
-                        key={s.id}
-                        onClick={() => setSelectedStyle(s.name)}
-                        className="flex items-center justify-between py-1.5 text-xs"
-                      >
-                        <span className="flex items-center gap-1.5">
-                          <Palette className="size-3 text-muted-foreground" />
-                          {s.name}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground">
-                          {s.desc}
-                        </span>
-                      </DropdownMenuItem>
-                    ))}
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel className="text-[10px] text-muted-foreground font-normal">
+                        预设视觉风格
+                      </DropdownMenuLabel>
+                      {STYLE_CHIPS.map((s) => (
+                        <DropdownMenuItem
+                          key={s.id}
+                          onClick={() => setSelectedStyle(s.name)}
+                          className="flex items-center justify-between py-1.5 text-xs"
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <Palette className="size-3 text-muted-foreground" />
+                            {s.name}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground">
+                            {s.desc}
+                          </span>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
