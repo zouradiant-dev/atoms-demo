@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkspaceStore } from "@/store/workspace-store";
-import type { ProjectFiles } from "@/lib/starter-files";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
@@ -65,31 +64,6 @@ function buildFileTree(paths: string[]): TreeNode[] {
       .map((n) => ({ ...n, children: sortNodes(n.children) }));
 
   return sortNodes(root);
-}
-
-/** 同步 Zustand 中的 files 到 Sandpack 运行时，实现多轮迭代热更新 */
-function SandpackFileSync({ files }: { files: ProjectFiles }) {
-  const { sandpack } = useSandpack();
-  const prevFilesRef = useRef<ProjectFiles>(files);
-
-  useEffect(() => {
-    const prev = prevFilesRef.current;
-    const nextPaths = new Set(Object.keys(files));
-
-    for (const [path, content] of Object.entries(files)) {
-      if (prev[path] !== content) {
-        sandpack.updateFile(path, content);
-      }
-    }
-    for (const oldPath of Object.keys(prev)) {
-      if (!nextPaths.has(oldPath)) {
-        sandpack.deleteFile(oldPath);
-      }
-    }
-    prevFilesRef.current = files;
-  }, [files, sandpack]);
-
-  return null;
 }
 
 function FileTreeItem({
@@ -367,36 +341,41 @@ export function SandpackPanel({
                 : "w-full"
             }`}
           >
-            <SandpackProvider
-              key={previewKey}
-              template="react-ts"
-              theme="dark"
-              files={sandpackFiles}
-              options={{
-                externalResources: ["https://cdn.tailwindcss.com"],
-                autorun: true,
-                autoReload: true,
-              }}
-              customSetup={{
-                dependencies: {
-                  "lucide-react": "latest",
-                  clsx: "latest",
-                  "date-fns": "latest",
-                },
-              }}
-              className="!h-full !w-full"
-            >
-              <SandpackFileSync files={files} />
-              <SandpackPreview
-                showOpenInCodeSandbox={false}
-                showRefreshButton={false}
+            {Object.keys(sandpackFiles).length === 0 ? (
+              <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">
+                正在加载项目预览…
+              </div>
+            ) : (
+              <SandpackProvider
+                key={previewKey}
+                template="react-ts"
+                theme="dark"
+                files={sandpackFiles}
+                options={{
+                  externalResources: ["https://cdn.tailwindcss.com"],
+                  autorun: true,
+                  autoReload: true,
+                }}
+                customSetup={{
+                  dependencies: {
+                    "lucide-react": "latest",
+                    clsx: "latest",
+                    "date-fns": "latest",
+                  },
+                }}
                 className="!h-full !w-full"
-              />
-              <SandpackErrorOverlay
-                onFixError={onFixError}
-                disabled={isGenerating}
-              />
-            </SandpackProvider>
+              >
+                <SandpackPreview
+                  showOpenInCodeSandbox={false}
+                  showRefreshButton={false}
+                  className="!h-full !w-full"
+                />
+                <SandpackErrorOverlay
+                  onFixError={onFixError}
+                  disabled={isGenerating}
+                />
+              </SandpackProvider>
+            )}
           </div>
 
           {isGenerating && (

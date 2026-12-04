@@ -45,7 +45,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   previewKey: 0,
 
   initWorkspace: (files) =>
-    set({
+    set((state) => ({
       files,
       streamingFiles: {},
       modifiedPaths: [],
@@ -53,8 +53,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       activeTab: "preview",
       followAgent: true,
       isGenerating: false,
-      previewKey: 0,
-    }),
+      previewKey: state.previewKey + 1,
+    })),
 
   setFiles: (files) =>
     set((state) => ({
@@ -64,6 +64,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
         : files["/App.tsx"]
         ? "/App.tsx"
         : Object.keys(files)[0] ?? "/App.tsx",
+      previewKey: state.previewKey + 1,
     })),
 
   upsertStreamingFile: (path, content) =>
