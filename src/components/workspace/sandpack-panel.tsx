@@ -12,10 +12,12 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   FileCode2,
   Folder,
   FolderOpen,
+  Loader2,
   Monitor,
   RefreshCw,
   Smartphone,
@@ -24,6 +26,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkspaceStore } from "@/store/workspace-store";
+import { exportProjectAsZip } from "@/lib/export-zip";
 import { Button } from "@/components/ui/button";
 
 interface TreeNode {
@@ -209,10 +212,12 @@ function SandpackErrorOverlay({
 }
 
 export function SandpackPanel({
+  projectTitle,
   onFixError,
   publishedSlug,
   onOpenPublish,
 }: {
+  projectTitle?: string;
   onFixError?: (errorText: string) => void;
   publishedSlug?: string | null;
   onOpenPublish?: () => void;
@@ -232,6 +237,7 @@ export function SandpackPanel({
   } = useWorkspaceStore();
 
   const [copied, setCopied] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const codeContainerRef = useRef<HTMLDivElement | null>(null);
 
   const displayFiles = useMemo(
@@ -268,6 +274,20 @@ export function SandpackPanel({
       setTimeout(() => setCopied(false), 1500);
     } catch {
       toast.error("复制失败");
+    }
+  };
+
+  const handleExportZip = async () => {
+    if (exporting || Object.keys(displayFiles).length === 0) return;
+    setExporting(true);
+    try {
+      await exportProjectAsZip(projectTitle || "atoms-app", displayFiles);
+      toast.success("已导出 Vite 工程压缩包，解压后运行 npm install && npm run dev 即可启动");
+    } catch (err) {
+      console.error("[exportZip] failed:", err);
+      toast.error("导出项目失败，请重试");
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -421,6 +441,22 @@ export function SandpackPanel({
                 onSelect={setActiveFile}
               />
             ))}
+          </div>
+          <div className="shrink-0 border-t border-border p-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={exporting || Object.keys(displayFiles).length === 0}
+              onClick={handleExportZip}
+              className="w-full justify-center text-xs"
+            >
+              {exporting ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Download className="size-3.5" />
+              )}
+              导出项目
+            </Button>
           </div>
         </div>
 

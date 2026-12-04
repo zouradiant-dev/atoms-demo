@@ -8,6 +8,8 @@ import {
   ArrowUp,
   ChevronDown,
   Clock,
+  Compass,
+  ExternalLink,
   FolderKanban,
   Loader2,
   Plus,
@@ -19,7 +21,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Project, ProjectMode } from "@/server/db/schema";
-import { createProject, deleteProject } from "@/server/actions/projects";
+import {
+  createProject,
+  deleteProject,
+  type PublishedProjectSummary,
+} from "@/server/actions/projects";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +43,7 @@ import {
 
 interface DashboardClientProps {
   initialProjects: Project[];
+  publishedProjects: PublishedProjectSummary[];
   dbConfigured: boolean;
 }
 
@@ -98,12 +105,18 @@ function formatRelativeTime(dateInput: Date | string): string {
 
 export function DashboardClient({
   initialProjects,
+  publishedProjects,
   dbConfigured,
 }: DashboardClientProps) {
   const router = useRouter();
   const [prompt, setPrompt] = useState("");
   const [mode, setMode] = useState<ProjectMode>("build");
   const [projectList, setProjectList] = useState<Project[]>(initialProjects);
+  const [showcaseTab, setShowcaseTab] = useState<"mine" | "discover">(
+    initialProjects.length === 0 && publishedProjects.length > 0
+      ? "discover"
+      : "mine"
+  );
   const [isCreating, startCreate] = useTransition();
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -297,75 +310,158 @@ export function DashboardClient({
             ))}
           </section>
 
-          {/* 我的项目 */}
+          {/* 我的项目 / 发现广场 */}
           <section id="my-projects" className="mt-14">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold tracking-tight">我的项目</h2>
-                <span className="text-xs text-muted-foreground">
-                  共 {projectList.length} 个
-                </span>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div className="flex items-center gap-1 rounded-lg border border-border bg-card/60 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowcaseTab("mine")}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    showcaseTab === "mine"
+                      ? "bg-muted text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <FolderKanban className="size-3.5" />
+                  我的项目
+                  <span className="text-[10px] text-muted-foreground">
+                    {projectList.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowcaseTab("discover")}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    showcaseTab === "discover"
+                      ? "bg-muted text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Compass className="size-3.5 text-indigo-400" />
+                  发现
+                  <span className="text-[10px] text-muted-foreground">
+                    {publishedProjects.length}
+                  </span>
+                </button>
               </div>
-              <Link
-                href="/projects"
-                className="inline-flex items-center gap-1 text-xs text-indigo-300 hover:text-indigo-200 transition-colors"
-              >
-                查看全部
-                <ArrowRight className="size-3.5" />
-              </Link>
+
+              {showcaseTab === "mine" ? (
+                <Link
+                  href="/projects"
+                  className="inline-flex items-center gap-1 text-xs text-indigo-300 hover:text-indigo-200 transition-colors"
+                >
+                  查看全部
+                  <ArrowRight className="size-3.5" />
+                </Link>
+              ) : (
+                <span className="text-xs text-muted-foreground">
+                  已公开发布的应用 · 点击即刻免登录体验
+                </span>
+              )}
             </div>
 
-            {projectList.length === 0 ? (
+            {showcaseTab === "mine" ? (
+              projectList.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border bg-card/20 py-12 text-center">
+                  <FolderKanban className="size-8 mx-auto text-muted-foreground/50 mb-2.5" />
+                  <p className="text-sm text-muted-foreground">还没有项目</p>
+                  <p className="text-xs text-muted-foreground/70 mt-1">
+                    点击上方示例卡片，或在输入框里描述你的第一个应用。
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {projectList.map((project) => (
+                    <Link
+                      key={project.id}
+                      href={`/project/${project.id}`}
+                      className="group relative flex flex-col overflow-hidden rounded-xl border border-border bg-card/60 hover:border-indigo-500/40 hover:bg-card transition-all"
+                    >
+                      <div
+                        className={`h-24 w-full bg-gradient-to-br ${getGradientForId(
+                          project.id
+                        )} border-b border-border/60 p-3 flex items-start justify-between`}
+                      >
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px] bg-background/70 backdrop-blur"
+                        >
+                          {project.mode === "plan" ? "计划模式" : "构建模式"}
+                        </Badge>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDelete(e, project.id)}
+                          disabled={deletingId === project.id}
+                          aria-label="删除项目"
+                          className="opacity-0 group-hover:opacity-100 rounded-md p-1.5 text-muted-foreground hover:bg-destructive/20 hover:text-destructive transition-all"
+                        >
+                          {deletingId === project.id ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="size-3.5" />
+                          )}
+                        </button>
+                      </div>
+                      <div className="p-3.5 space-y-1.5">
+                        <h3 className="text-sm font-medium truncate group-hover:text-indigo-300 transition-colors">
+                          {project.title}
+                        </h3>
+                        <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                          <Clock className="size-3" />
+                          <span>更新于 {formatRelativeTime(project.updatedAt)}</span>
+                        </div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )
+            ) : publishedProjects.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border bg-card/20 py-12 text-center">
-                <FolderKanban className="size-8 mx-auto text-muted-foreground/50 mb-2.5" />
-                <p className="text-sm text-muted-foreground">还没有项目</p>
+                <Compass className="size-8 mx-auto text-muted-foreground/50 mb-2.5" />
+                <p className="text-sm text-muted-foreground">暂无公开发布的作品</p>
                 <p className="text-xs text-muted-foreground/70 mt-1">
-                  点击上方示例卡片，或在输入框里描述你的第一个应用。
+                  在工作台右上角点击「发布」即可将你的应用展示在这里。
                 </p>
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {projectList.map((project) => (
-                  <Link
-                    key={project.id}
-                    href={`/project/${project.id}`}
+                {publishedProjects.map((item) => (
+                  <a
+                    key={item.id}
+                    href={`/p/${item.publishedSlug}`}
+                    target="_blank"
+                    rel="noreferrer"
                     className="group relative flex flex-col overflow-hidden rounded-xl border border-border bg-card/60 hover:border-indigo-500/40 hover:bg-card transition-all"
                   >
                     <div
                       className={`h-24 w-full bg-gradient-to-br ${getGradientForId(
-                        project.id
+                        item.id
                       )} border-b border-border/60 p-3 flex items-start justify-between`}
                     >
-                      <Badge
-                        variant="secondary"
-                        className="text-[10px] bg-background/70 backdrop-blur"
-                      >
-                        {project.mode === "plan" ? "计划模式" : "构建模式"}
+                      <Badge className="text-[10px] bg-emerald-500/20 text-emerald-300 border-0 backdrop-blur">
+                        已发布
                       </Badge>
-                      <button
-                        type="button"
-                        onClick={(e) => handleDelete(e, project.id)}
-                        disabled={deletingId === project.id}
-                        aria-label="删除项目"
-                        className="opacity-0 group-hover:opacity-100 rounded-md p-1.5 text-muted-foreground hover:bg-destructive/20 hover:text-destructive transition-all"
-                      >
-                        {deletingId === project.id ? (
-                          <Loader2 className="size-3.5 animate-spin" />
-                        ) : (
-                          <Trash2 className="size-3.5" />
-                        )}
-                      </button>
+                      <span className="inline-flex items-center gap-1 rounded-md bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground group-hover:text-foreground transition-colors">
+                        体验应用
+                        <ExternalLink className="size-3" />
+                      </span>
                     </div>
                     <div className="p-3.5 space-y-1.5">
                       <h3 className="text-sm font-medium truncate group-hover:text-indigo-300 transition-colors">
-                        {project.title}
+                        {item.title}
                       </h3>
-                      <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                        <Clock className="size-3" />
-                        <span>更新于 {formatRelativeTime(project.updatedAt)}</span>
+                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                        <span className="flex items-center gap-1">
+                          <Clock className="size-3" />
+                          {formatRelativeTime(item.updatedAt)}
+                        </span>
+                        <span className="font-mono text-[10px] text-muted-foreground/80">
+                          /p/{item.publishedSlug}
+                        </span>
                       </div>
                     </div>
-                  </Link>
+                  </a>
                 ))}
               </div>
             )}

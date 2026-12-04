@@ -760,6 +760,7 @@ export function WorkspaceClient({
 
           <div className="flex-1 min-h-0">
             <SandpackPanel
+              projectTitle={title}
               publishedSlug={publishedSlug}
               onOpenPublish={() => setPublishOpen(true)}
               onFixError={(errText) =>

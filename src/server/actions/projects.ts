@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getDb, isDatabaseConfigured } from "@/server/db";
 import {
@@ -86,6 +86,43 @@ export async function listProjects(): Promise<{
   } catch (err) {
     console.error("[listProjects] query failed:", err);
     return { projects: [], dbConfigured: false };
+  }
+}
+
+export interface PublishedProjectSummary {
+  id: string;
+  title: string;
+  mode: ProjectMode;
+  publishedSlug: string;
+  updatedAt: Date;
+}
+
+export async function listPublishedProjects(
+  limit = 24
+): Promise<PublishedProjectSummary[]> {
+  if (!isDatabaseConfigured()) return [];
+
+  try {
+    const db = getDb();
+    const rows = await db
+      .select({
+        id: projects.id,
+        title: projects.title,
+        mode: projects.mode,
+        publishedSlug: projects.publishedSlug,
+        updatedAt: projects.updatedAt,
+      })
+      .from(projects)
+      .where(isNotNull(projects.publishedSlug))
+      .orderBy(desc(projects.updatedAt))
+      .limit(limit);
+
+    return rows.filter(
+      (r): r is PublishedProjectSummary => typeof r.publishedSlug === "string"
+    );
+  } catch (err) {
+    console.error("[listPublishedProjects] query failed:", err);
+    return [];
   }
 }
 
