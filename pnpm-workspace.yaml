@@ -1,6 +1,5 @@
-onlyBuiltDependencies:
-  - esbuild
-  - sharp
-  - unrs-resolver
-ignoredBuiltDependencies:
-  - es5-ext
+allowBuilds:
+  esbuild: true
+  es5-ext: false
+  sharp: true
+  unrs-resolver: true

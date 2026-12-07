@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FolderKanban, Home, Sparkles } from "lucide-react";
 import type { Project } from "@/server/db/schema";
-import { Badge } from "@/components/ui/badge";
+import { GlassBadge } from "@/components/liquid-glass/glass-badge";
 
 interface SidebarProps {
   activeNav: "home" | "projects";
@@ -20,9 +20,9 @@ export function Sidebar({ activeNav, projects }: SidebarProps) {
           </div>
           <span className="font-semibold tracking-tight text-sm">Atoms Demo</span>
         </Link>
-        <Badge variant="secondary" className="ml-auto text-[10px] px-1.5 py-0">
-          Beta
-        </Badge>
+        <div className="ml-auto">
+          <GlassBadge>Beta</GlassBadge>
+        </div>
       </div>
 
       <nav className="p-2.5 space-y-1">

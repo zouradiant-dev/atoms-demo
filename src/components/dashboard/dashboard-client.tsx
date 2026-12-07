@@ -33,6 +33,7 @@ import {
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -222,8 +223,16 @@ export function DashboardClient({
     <div className="flex min-h-screen bg-background text-foreground">
       <Sidebar activeNav="home" projects={projectList} />
 
-      {/* 右侧主内容区 */}
-      <main className="flex-1 overflow-y-auto">
+      {/* 右侧主内容区（叠加柔和极光渐变供液态玻璃折射） */}
+      <main className="relative isolate flex-1 overflow-y-auto">
+        <div
+          aria-hidden
+          className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+        >
+          <div className="absolute -top-32 left-1/3 h-96 w-[36rem] rounded-full bg-indigo-600/20 blur-3xl" />
+          <div className="absolute top-1/3 right-1/6 h-80 w-96 rounded-full bg-violet-500/15 blur-3xl" />
+          <div className="absolute bottom-0 left-1/4 h-72 w-[30rem] rounded-full bg-sky-500/10 blur-3xl" />
+        </div>
         <div className="mx-auto max-w-4xl px-5 py-14 md:py-20">
           {!dbConfigured && (
             <div className="mb-8 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
@@ -474,38 +483,24 @@ export function DashboardClient({
           {/* 我的项目 / 发现广场 */}
           <section id="my-projects" className="mt-14">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <div className="flex items-center gap-1 rounded-lg border border-border bg-card/60 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setShowcaseTab("mine")}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    showcaseTab === "mine"
-                      ? "bg-muted text-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <FolderKanban className="size-3.5" />
-                  我的项目
-                  <span className="text-[10px] text-muted-foreground">
-                    {projectList.length}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowcaseTab("discover")}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    showcaseTab === "discover"
-                      ? "bg-muted text-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Compass className="size-3.5 text-indigo-400" />
-                  发现
-                  <span className="text-[10px] text-muted-foreground">
-                    {publishedProjects.length}
-                  </span>
-                </button>
-              </div>
+              <GlassTabs
+                aria-label="项目与发现切换"
+                size="sm"
+                value={showcaseTab}
+                onValueChange={setShowcaseTab}
+                options={[
+                  {
+                    value: "mine",
+                    label: `我的项目 (${projectList.length})`,
+                    icon: <FolderKanban className="size-3.5" />,
+                  },
+                  {
+                    value: "discover",
+                    label: `发现 (${publishedProjects.length})`,
+                    icon: <Compass className="size-3.5 text-indigo-400" />,
+                  },
+                ]}
+              />
 
               {showcaseTab === "mine" ? (
                 <Link

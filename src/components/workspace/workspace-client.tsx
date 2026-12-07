@@ -19,7 +19,6 @@ import {
   ShieldAlert,
   Sparkles,
   Square,
-  UploadCloud,
   Wand2,
   X,
 } from "lucide-react";
@@ -29,7 +28,10 @@ import type { ReviewIssue } from "@/server/agents/prompts";
 import type { ProjectFiles } from "@/lib/starter-files";
 import { renameProject } from "@/server/actions/projects";
 import { listVersions, restoreVersion } from "@/server/actions/versions";
+import { publishProject } from "@/server/actions/publish";
 import { useWorkspaceStore } from "@/store/workspace-store";
+import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
+import { GlassActionButton } from "@/components/liquid-glass/glass-action-button";
 import { SandpackPanel } from "@/components/workspace/sandpack-panel";
 import {
   MessageItem,
@@ -453,8 +455,12 @@ export function WorkspaceClient({
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      {/* 顶部栏 */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-sidebar/80 px-3 gap-2">
+      {/* 顶部栏（叠加极光顶光条让液态玻璃控件产生真实折射） */}
+      <header className="relative isolate flex h-14 shrink-0 items-center justify-between border-b border-border bg-sidebar/80 px-3 gap-2">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-r from-indigo-500/10 via-violet-500/10 to-sky-500/10"
+        />
         {/* 左侧：返回 + 项目名 + 历史按钮 */}
         <div className="flex items-center gap-1.5 min-w-0">
           <Link
@@ -505,36 +511,20 @@ export function WorkspaceClient({
           </Button>
         </div>
 
-        {/* 中部：预览 / 代码 Tab */}
-        <div className="flex items-center rounded-lg border border-border bg-background/80 p-0.5">
-          <button
-            type="button"
-            onClick={() => setActiveTab("preview")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-              activeTab === "preview"
-                ? "bg-muted text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Eye className="size-3.5" />
-            预览
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("code")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-              activeTab === "code"
-                ? "bg-muted text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Code2 className="size-3.5" />
-            代码
-          </button>
-        </div>
+        {/* 中部：预览 / 代码 液态玻璃分段切换 */}
+        <GlassTabs
+          aria-label="工作区视图切换"
+          size="sm"
+          value={activeTab}
+          onValueChange={setActiveTab}
+          options={[
+            { value: "preview", label: "预览", icon: <Eye className="size-3.5" /> },
+            { value: "code", label: "代码", icon: <Code2 className="size-3.5" /> },
+          ]}
+        />
 
-        {/* 右侧：跟随智能体 + 分享 + 发布 */}
-        <div className="flex items-center gap-1.5">
+        {/* 右侧：跟随智能体 + Bob 审查 + 分享 + 液态玻璃发布按钮 */}
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={toggleFollowAgent}
@@ -574,17 +564,30 @@ export function WorkspaceClient({
             <Share2 className="size-3.5" />
             <span className="hidden md:inline">分享</span>
           </Button>
-          <Button
-            size="xs"
-            onClick={() => setPublishOpen(true)}
-            className="bg-indigo-600 text-white hover:bg-indigo-500 text-xs"
+          <GlassActionButton
+            size="sm"
+            material="tinted"
+            className="bg-indigo-600 text-white"
+            pendingLabel="发布中"
+            successLabel="已发布"
+            errorLabel="发布失败"
+            resetAfter={1800}
+            onAction={async () => {
+              const res = await publishProject(project.id);
+              if ("error" in res) {
+                toast.error(res.error);
+                throw new Error(res.error);
+              }
+              setPublishedSlug(res.slug);
+              setPublishedVersionId(res.publishedVersionId);
+              toast.success(
+                publishedSlug ? "已将最新版本更新至公开链接" : "应用已发布上线"
+              );
+              setPublishOpen(true);
+            }}
           >
-            <UploadCloud className="size-3.5" />
-            {publishedSlug ? "已发布" : "发布"}
-            {publishedSlug && (
-              <span className="size-1.5 rounded-full bg-emerald-300" />
-            )}
-          </Button>
+            {publishedSlug ? "更新发布" : "发布"}
+          </GlassActionButton>
         </div>
       </header>
 

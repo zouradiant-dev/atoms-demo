@@ -21,7 +21,6 @@ import {
   Monitor,
   Palette,
   RefreshCw,
-  ShieldCheck,
   Smartphone,
   Sparkles,
   Wrench,
@@ -30,6 +29,13 @@ import { toast } from "sonner";
 import { useWorkspaceStore } from "@/store/workspace-store";
 import { exportProjectAsZip } from "@/lib/export-zip";
 import { Button } from "@/components/ui/button";
+import { GlassButton } from "@/components/liquid-glass/glass-button";
+import {
+  GlassButtonGroup,
+  GlassButtonGroupItem,
+  GlassButtonGroupSeparator,
+} from "@/components/liquid-glass/glass-button-group";
+import { Switch } from "@/components/liquid-glass/controls/Switch";
 
 interface TreeNode {
   name: string;
@@ -413,56 +419,54 @@ export function SandpackPanel({
           activeTab === "preview" ? "flex" : "hidden"
         }`}
       >
-        {/* 预览工具栏 */}
-        <div className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-card/40 px-3">
-          <div className="flex items-center gap-1">
-            <Button
-              variant={deviceMode === "desktop" ? "secondary" : "ghost"}
-              size="icon-xs"
+        {/* 预览工具栏（液态玻璃工具条 + 液态玻璃开关） */}
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-card/40 px-3 gap-2">
+          <GlassButtonGroup
+            aria-label="预览设备与刷新"
+            size="sm"
+            material="tinted"
+            className="bg-neutral-800 text-neutral-100"
+          >
+            <GlassButtonGroupItem
+              aria-label="桌面视图"
               onClick={() => setDeviceMode("desktop")}
-              title="桌面视图"
+              className={deviceMode === "desktop" ? "text-indigo-300" : "text-neutral-400"}
             >
               <Monitor className="size-3.5" />
-            </Button>
-            <Button
-              variant={deviceMode === "mobile" ? "secondary" : "ghost"}
-              size="icon-xs"
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem
+              aria-label="移动端视图"
               onClick={() => setDeviceMode("mobile")}
-              title="移动端视图"
+              className={deviceMode === "mobile" ? "text-indigo-300" : "text-neutral-400"}
             >
               <Smartphone className="size-3.5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
+            </GlassButtonGroupItem>
+            <GlassButtonGroupSeparator />
+            <GlassButtonGroupItem
+              aria-label="重新加载预览"
               onClick={refreshPreview}
-              title="重新加载预览"
             >
               <RefreshCw className="size-3.5" />
-            </Button>
-          </div>
+            </GlassButtonGroupItem>
+          </GlassButtonGroup>
 
-          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+          <div className="hidden sm:flex items-center gap-2 text-[11px] text-muted-foreground">
             <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background/80 px-2.5 py-0.5 font-mono">
               /
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-3">
             {onToggleAutoFix && (
-              <button
-                type="button"
-                onClick={onToggleAutoFix}
-                title="开启后，生成结束如捕获到运行时报错将自动回传 Alex 修复一次"
-                className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors ${
-                  autoFixEnabled
-                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                    : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <ShieldCheck className="size-3" />
-                自动修复
-              </button>
+              <Switch
+                size="sm"
+                theme="dark"
+                color="#10b981"
+                label="自动修复"
+                labelSide="left"
+                checked={Boolean(autoFixEnabled)}
+                onChange={() => onToggleAutoFix()}
+              />
             )}
 
             <Button
@@ -575,14 +579,16 @@ export function SandpackPanel({
                   </div>
                 )}
 
-                <button
-                  type="button"
+                <GlassButton
+                  size="md"
+                  material="clear"
+                  tint={0.28}
+                  icon={<Palette className="size-4" />}
+                  iconPosition="start"
                   onClick={() => setThemeOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border/90 bg-background/90 backdrop-blur px-3.5 py-1.5 text-xs font-medium text-foreground shadow-lg hover:border-indigo-500/50 transition-colors"
                 >
-                  <Palette className="size-3.5 text-indigo-400" />
                   设计主题
-                </button>
+                </GlassButton>
               </div>
             )
           )}
