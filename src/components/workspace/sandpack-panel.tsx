@@ -28,6 +28,7 @@ import {
 import { toast } from "sonner";
 import { useWorkspaceStore } from "@/store/workspace-store";
 import { exportProjectAsZip } from "@/lib/export-zip";
+import { getSandpackDependencies } from "@/lib/sandpack-deps";
 import { Button } from "@/components/ui/button";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
 import {
@@ -409,6 +410,11 @@ export function SandpackPanel({
     return out;
   }, [files]);
 
+  const sandpackDeps = useMemo(
+    () => getSandpackDependencies(sandpackFiles),
+    [sandpackFiles]
+  );
+
   const codeLines = useMemo(() => currentCode.split("\n"), [currentCode]);
 
   return (
@@ -513,11 +519,7 @@ export function SandpackPanel({
                   autoReload: true,
                 }}
                 customSetup={{
-                  dependencies: {
-                    "lucide-react": "latest",
-                    clsx: "latest",
-                    "date-fns": "latest",
-                  },
+                  dependencies: sandpackDeps,
                 }}
                 className="!h-full !w-full"
               >
